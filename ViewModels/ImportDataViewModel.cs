@@ -9,9 +9,11 @@ namespace ACS_View.ViewModels;
 public partial class ImportDataViewModel(
     IPatientImportService patientImportService,
     IHouseImportService houseImportService,
-    IImportHistoryService historyService) : BaseViewModel
+    IImportHistoryService historyService,
+    IBolsaFamiliaImportService bolsaFamiliaImportService) : BaseViewModel
 {
     [ObservableProperty] private string patientImportSummary = string.Empty;
+    [ObservableProperty] private string bolsaFamiliaImportSummary = string.Empty;
     [ObservableProperty] private bool isImporting;
     [ObservableProperty] private bool canStartImport = true;
     [ObservableProperty] private bool canCancelImport;
@@ -20,9 +22,68 @@ public partial class ImportDataViewModel(
     public ICommand OpenImportHistoryCommand => new Command(async () => await Shell.Current.Navigation.PushAsync(new ACS_View.Views.ImportHistoryPage(historyService)));
 
     public ICommand ImportPatientsCommand => new Command(async () => await ImportPatientsAsync());
+    public ICommand ImportBolsaFamiliaCommand => new Command(async () => await ImportBolsaFamiliaAsync());
     public ICommand CancelImportCommand => new Command(CancelImport);
 
     private CancellationTokenSource? importCancellationTokenSource;
+
+    private async Task ImportBolsaFamiliaAsync()
+    {
+        if (IsImporting) return;
+        IsImporting = true;
+        CanStartImport = false;
+        BolsaFamiliaImportSummary = string.Empty;
+        ImportProgress = 0;
+        ImportProgressText = "Selecionando mapa do Bolsa Família…";
+        try
+        {
+            FileResult? file;
+            using (var interaction = (Microsoft.Maui.Controls.Application.Current as ACS_View.Views.App)?.BeginExternalInteraction())
+                file = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "Selecionar mapa do Bolsa Família (.xls ou .xlsx)", FileTypes = GetExcelFileTypes() });
+            if (file is null) return;
+            importCancellationTokenSource = new CancellationTokenSource();
+            var token = importCancellationTokenSource.Token;
+            CanCancelImport = true;
+            ImportProgressText = "Analisando famílias e pacientes cadastrados…";
+            await using var stream = await file.OpenReadAsync();
+            var preview = await Task.Run(() => bolsaFamiliaImportService.PrepareAsync(stream, token), token);
+            BolsaFamiliaImportSummary = preview.Summary;
+            ImportProgress = 0.5;
+            ImportProgressText = "Análise concluída. Aguardando confirmação.";
+            token.ThrowIfCancellationRequested();
+            var details = string.Join("\n", preview.Issues.Take(8));
+            if (!await DisplayConfirmationAsync("Atualizar Bolsa Família", preview.Summary +
+                "\n\nEsta planilha substituirá a lista de beneficiários do perfil ativo e atualizará os NIS válidos informados. Pessoas ausentes perderão apenas o vínculo com o benefício. Endereços e demais dados cadastrais serão preservados. O responsável será o cadastrado mais velho de cada família da planilha." +
+                (details.Length > 0 ? "\n\n" + details + (preview.Issues.Count > 8 ? "\nDemais pendências disponíveis no histórico após aplicar." : "") : ""), "Aplicar atualização"))
+            {
+                ImportProgressText = "Atualização não aplicada.";
+                return;
+            }
+            ImportProgressText = "Aplicando atualização…";
+            await Task.Run(() => bolsaFamiliaImportService.ApplyAsync(preview, file.FileName, token), token);
+            ImportProgress = 1;
+            ImportProgressText = "Bolsa Família atualizado.";
+            await DisplayAlertAsync("Importação concluída", preview.Summary + "\nConsulte os detalhes no histórico de importações.");
+        }
+        catch (OperationCanceledException)
+        {
+            ImportProgressText = "Importação cancelada. Nenhum vínculo foi alterado.";
+            await DisplayAlertAsync("Bolsa Família", ImportProgressText);
+        }
+        catch (Exception ex)
+        {
+            ImportProgressText = "Atualização não aplicada.";
+            await DisplayAlertAsync("Erro", "Não foi possível importar o Bolsa Família. Nenhum vínculo foi alterado.\n\n" + ex.GetBaseException().Message);
+        }
+        finally
+        {
+            IsImporting = false;
+            CanStartImport = true;
+            CanCancelImport = false;
+            importCancellationTokenSource?.Dispose();
+            importCancellationTokenSource = null;
+        }
+    }
 
     private async Task ImportPatientsAsync()
     {
@@ -170,10 +231,10 @@ public partial class ImportDataViewModel(
     {
         return new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
         {
-            { DevicePlatform.Android, ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel.sheet.macroEnabled.12"] },
-            { DevicePlatform.iOS, ["org.openxmlformats.spreadsheetml.sheet"] },
-            { DevicePlatform.WinUI, [".xlsx", ".xlsm"] },
-            { DevicePlatform.macOS, ["org.openxmlformats.spreadsheetml.sheet"] }
+            { DevicePlatform.Android, ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel.sheet.macroEnabled.12", "application/vnd.ms-excel"] },
+            { DevicePlatform.iOS, ["org.openxmlformats.spreadsheetml.sheet", "com.microsoft.excel.xls"] },
+            { DevicePlatform.WinUI, [".xls", ".xlsx", ".xlsm"] },
+            { DevicePlatform.macOS, ["org.openxmlformats.spreadsheetml.sheet", "com.microsoft.excel.xls"] }
         });
     }
 

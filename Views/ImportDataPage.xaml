@@ -16,22 +16,13 @@
                     <Label Text="Selecione arquivos de pacientes e/ou residências. O conteúdo é reconhecido automaticamente; as residências são importadas primeiro. As planilhas complementam os cadastros, condições de saúde e vínculos familiares."
                            Style="{StaticResource BodyMuted}"
                            LineBreakMode="WordWrap"/>
+                    <Label Text="As colunas equivalentes são reconhecidas automaticamente. Campos ausentes ou vazios preservam o cadastro; valores preenchidos atualizam os dados. As observações são complementadas."
+                           LineBreakMode="WordWrap" Style="{StaticResource BodyMuted}"/>
 
                     <Button Text="Selecionar planilhas"
                             Style="{StaticResource Buttons}"
                             IsEnabled="{Binding CanStartImport}"
                             Command="{Binding ImportPatientsCommand}"/>
-
-                    <VerticalStackLayout Spacing="8" IsVisible="{Binding IsImporting}">
-                        <ProgressBar Progress="{Binding ImportProgress}"/>
-                        <Label Text="{Binding ImportProgressText}"
-                               Style="{StaticResource BodyMuted}"
-                               LineBreakMode="WordWrap"/>
-                        <Button Text="Cancelar importação"
-                                Style="{StaticResource GhostButton}"
-                                IsEnabled="{Binding CanCancelImport}"
-                                Command="{Binding CancelImportCommand}"/>
-                    </VerticalStackLayout>
 
                     <Label Text="{Binding PatientImportSummary}"
                            Style="{StaticResource BodyMuted}"
@@ -41,10 +32,23 @@
 
 
 
-            <Label 
-                Text="As colunas equivalentes são reconhecidas automaticamente. Campos ausentes ou vazios preservam o cadastro; valores preenchidos atualizam os dados. As observações são complementadas." 
-                LineBreakMode="WordWrap" 
-                Style="{StaticResource BodyMuted}"/>
+            <Border Style="{StaticResource CardBorder}">
+                <VerticalStackLayout Spacing="12">
+                    <Label Text="Bolsa Família" Style="{StaticResource SectionTitle}"/>
+                    <Label Text="Importe o mapa de acompanhamento (.xls ou .xlsx) para atualizar o benefício e o NIS dos pacientes já cadastrados. A identificação pesquisa por nome e nascimento e também por CNS, incluindo CNS adicionais. Um CNS único permite identificar sobrenomes diferentes. Conflitos entre as buscas ficam pendentes. As marcações (O) e (G) do mapa são desconsideradas no nome. Ausentes serão removidos do benefício. O cadastrado mais velho de cada família do mapa será o responsável. Endereços e demais dados serão preservados. Confira o resumo antes de aplicar."
+                           Style="{StaticResource BodyMuted}" LineBreakMode="WordWrap"/>
+                    <Button Text="Importar mapa do Bolsa Família" Style="{StaticResource Buttons}"
+                            IsEnabled="{Binding CanStartImport}" Command="{Binding ImportBolsaFamiliaCommand}"/>
+                    <Label Text="{Binding BolsaFamiliaImportSummary}" Style="{StaticResource BodyMuted}" LineBreakMode="WordWrap"/>
+                </VerticalStackLayout>
+            </Border>
+
+            <VerticalStackLayout Spacing="8" IsVisible="{Binding IsImporting}">
+                <ProgressBar Progress="{Binding ImportProgress}"/>
+                <Label Text="{Binding ImportProgressText}" Style="{StaticResource BodyMuted}" LineBreakMode="WordWrap"/>
+                <Button Text="Cancelar importação" Style="{StaticResource GhostButton}"
+                        IsEnabled="{Binding CanCancelImport}" Command="{Binding CancelImportCommand}"/>
+            </VerticalStackLayout>
             
             <Button 
                 Text="Histórico de importações" 

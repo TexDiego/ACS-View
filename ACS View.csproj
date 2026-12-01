@@ -32,8 +32,8 @@
 		<ApplicationId Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">com.texdiego.acsview</ApplicationId>
 
 		<!-- Versions -->
-		<ApplicationDisplayVersion>1.4.6</ApplicationDisplayVersion>
-		<ApplicationVersion>13</ApplicationVersion>
+		<ApplicationDisplayVersion>1.4.7</ApplicationDisplayVersion>
+		<ApplicationVersion>14</ApplicationVersion>
 		<!-- NuGet requires the same package version in outer and platform evaluations. -->
 		<Version>$(ApplicationDisplayVersion)</Version>
 		<PackageVersion>$(ApplicationDisplayVersion)</PackageVersion>
@@ -55,8 +55,8 @@
 
 	<PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">
 		<WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
-		<ApplicationDisplayVersion>1.4.6</ApplicationDisplayVersion>
-		<ApplicationVersion>13</ApplicationVersion>
+		<ApplicationDisplayVersion>1.4.7</ApplicationDisplayVersion>
+		<ApplicationVersion>14</ApplicationVersion>
 	</PropertyGroup>
 
 	<PropertyGroup Condition="'$(Configuration)' == 'Release' and $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
@@ -127,6 +127,9 @@
 		<PackageReference Include="CommunityToolkit.Maui" Version="15.0.1" />
 		<PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
 		<PackageReference Include="CsvHelper" Version="33.1.0" />
+		<PackageReference Include="ExcelDataReader" Version="3.8.0" />
+		<PackageReference Include="HtmlAgilityPack" Version="1.12.4" />
+		<PackageReference Include="MimeKitLite" Version="4.14.0" />
 		<PackageReference Include="AathifMahir.Maui.MauiIcons.Fluent" Version="6.0.0" />
 		<PackageReference Include="Microsoft.Maui.Controls" Version="10.0.110" />
 		<PackageReference Include="Microsoft.Maui.Controls.Compatibility" Version="10.0.110" />

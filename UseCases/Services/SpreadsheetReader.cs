@@ -1,6 +1,9 @@
 using System.IO.Compression;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using System.Globalization;
+using System.Text;
+using ExcelDataReader;
 
 namespace ACS_View.UseCases.Services;
 
@@ -9,6 +12,52 @@ internal sealed class SpreadsheetReader : ISpreadsheetReader
     private static readonly XNamespace SpreadsheetNamespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
     public List<List<string>> ReadWorksheetRows(Stream fileStream)
+    {
+        if (!fileStream.CanSeek)
+        {
+            using var buffer = new MemoryStream();
+            fileStream.CopyTo(buffer);
+            buffer.Position = 0;
+            return ReadWorksheetRows(buffer);
+        }
+
+        var position = fileStream.Position;
+        var first = fileStream.ReadByte();
+        var second = fileStream.ReadByte();
+        fileStream.Position = position;
+        // Detect contents rather than relying on a file extension. Keep the existing
+        // OpenXML handling, including physical row numbers, for XLSX and XLSM.
+        if (first == 'P' && second == 'K') return ReadOpenXmlRows(fileStream);
+
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        if (HtmlSpreadsheetReader.TryRead(fileStream, out var htmlRows)) return htmlRows;
+        if (first != 0xD0 && first != 0x09)
+            throw new InvalidDataException("Formato de planilha não reconhecido. Selecione um arquivo Excel, HTML ou MHTML com a tabela de dados.");
+        using var reader = ExcelReaderFactory.CreateBinaryReader(fileStream, new ExcelReaderConfiguration { LeaveOpen = true });
+        var rows = new List<List<string>>();
+        // As with OpenXML imports, only the first worksheet is imported.
+        while (reader.Read())
+        {
+            var values = new List<string>();
+            for (var column = 0; column < reader.FieldCount; column++)
+            {
+                var value = reader.GetValue(column);
+                values.Add(value switch
+                {
+                    null or DBNull => string.Empty,
+                    DateTime date => date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
+                    bool boolean => boolean ? "1" : "0",
+                    double number => number.ToString("G17", CultureInfo.InvariantCulture),
+                    IFormattable formatted => formatted.ToString(null, CultureInfo.InvariantCulture) ?? string.Empty,
+                    _ => value.ToString() ?? string.Empty
+                });
+            }
+            rows.Add(values);
+        }
+        return rows;
+    }
+
+    private static List<List<string>> ReadOpenXmlRows(Stream fileStream)
     {
         using var archive = new ZipArchive(fileStream, ZipArchiveMode.Read, leaveOpen: true);
         var sharedStrings = ReadSharedStrings(archive);

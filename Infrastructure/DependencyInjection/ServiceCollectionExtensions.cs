@@ -107,6 +107,7 @@ public static class ServiceCollectionExtensions
         services.AddTransient<IPatientService, PatientService>();
         services.AddSingleton<IImportHistoryService, ImportHistoryService>();
         services.AddTransient<ISpreadsheetReader, SpreadsheetReader>();
+        services.AddTransient<IBolsaFamiliaImportService, BolsaFamiliaImportService>();
         services.AddTransient<PatientFamilyLinkResolver>();
         services.AddTransient<IPatientImportService, PatientImportService>();
         services.AddTransient<IHouseImportService, HouseImportService>();

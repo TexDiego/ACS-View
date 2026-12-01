@@ -16,6 +16,7 @@ Directory.CreateDirectory(directory);
 // Synthetic only. Keep failed fixtures in temp for investigation, never in Git.
 await VectorControlTests.Run(directory, Check);
 await CleanInstall();
+await BolsaFamiliaImportTests.Run(directory, Check);
 await HealthMonitoringTests.Run(directory, Check);
 await InfectiousFollowUpTests.Run(directory, Check);
 await VisitFollowUpIntegrationTests.Run(directory, Check);

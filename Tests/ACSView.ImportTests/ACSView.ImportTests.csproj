@@ -6,6 +6,10 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="ExcelDataReader" Version="3.8.0" />
+    <PackageReference Include="HtmlAgilityPack" Version="1.12.4" />
+    <PackageReference Include="MimeKitLite" Version="4.14.0" />
+    <Compile Include="../../UseCases/Services/HtmlSpreadsheetReader.cs" />
     <Compile Include="../../Domain/ValueObjects/PregnancyRiskSuggestion.cs" />
     <Compile Include="../../Domain/ValueObjects/GestationalAge.cs" />
     <Compile Include="../../Application/Interfaces/IPregnancyService.cs" />

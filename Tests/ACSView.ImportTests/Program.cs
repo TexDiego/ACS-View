@@ -22,6 +22,14 @@ foreach (var (headers, expected) in new (string[], bool?)[]
     Check(ImportFileClassifier.Detect(input) == expected, "Reconhece tipo pelas colunas: " + string.Join(", ", headers));
 }
 
+using (var bolsaMap = Workbook([["NIS", "CNS", "Nome", "Data de nascimento"], ["15 - Código Familiar: 123"]]))
+{
+    var rejected = false;
+    try { ImportFileClassifier.Detect(bolsaMap); }
+    catch (InvalidDataException ex) { rejected = ex.Message.Contains("Importar mapa do Bolsa Família"); }
+    Check(rejected, "Mapa do Bolsa Família é direcionado ao importador próprio, sem criar pacientes");
+}
+
 var patients = new List<Patient>();
 var houses = new List<House>();
 var conditions = new List<PatientConditions>();

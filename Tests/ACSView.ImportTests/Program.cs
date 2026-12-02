@@ -1,4 +1,4 @@
-﻿using ACS_View.Application.DTOs;
+using ACS_View.Application.DTOs;
 using ACS_View.Application.Interfaces;
 using ACS_View.Domain.Entities;
 using ACS_View.Domain.Entities.Health;
@@ -71,7 +71,13 @@ var cep = Proxy.For<ICepService>((m, a) => Task.FromResult<House?>(new House { R
 var family = Proxy.For<IFamilyService>((m, a) => m == "GetMaxIdAsync" ? Task.FromResult(patients.Where(p => p.HouseId == (int)a[0]!).Select(p => p.FamilyId).DefaultIfEmpty(0).Max()) : throw new Exception(m));
 var benefits = Proxy.For<IPatientBolsaFamiliaRepository>((m, a) => m == "GetByPatientIdAsync" ? Task.FromResult<PatientBolsaFamilia?>(null) : Task.CompletedTask);
 var journal = Proxy.For<IImportHistoryService>((m, a) => { history.Add(Clone((ImportHistory)a[0]!)); return Task.CompletedTask; });
-var pregnancy = Proxy.For<IPregnancyService>((m, a) => m == "GetActiveOrLatestByPatientIdAsync" ? Task.FromResult<PatientPregnancy?>(null) : Task.CompletedTask);
+var pregnancySyncs = new List<(int PatientId, bool Selected)>();
+var pregnancy = Proxy.For<IPregnancyService>((m, a) =>
+{
+    if (m == "GetActiveOrLatestByPatientIdAsync") return Task.FromResult<PatientPregnancy?>(null);
+    if (m == "SyncPregnancyConditionAsync") pregnancySyncs.Add(((int)a[0]!, (bool)a[1]!));
+    return Task.CompletedTask;
+});
 var service = new PatientImportService(patientService, cep, conditionRepo, benefits, new SpreadsheetReader(), new PatientFamilyLinkResolver(patientService, houseService, family), journal, pregnancy);
 
 async Task<PatientImportResultDto> Import(string[][] rows, CancellationToken cancellation = default, IProgress<ImportProgressDto>? progress = null)
@@ -99,7 +105,7 @@ var residenceSummary = new ResidenceImportSummaryDto();
 residenceSummary.Include(first.Entries);
 Check(residenceSummary.ImportedCount == 1 && residenceSummary.IgnoredCount == 0, "Resumo inclui residência criada por planilha de pacientes sem duplicar seu reuso");
 Check(patients[0].Observacao.Contains("A") && patients[0].Observacao.Contains("B"), "Observações complementares preservadas");
-Check(conditions.Count == 1 && patients[0].Sexo == "Masculino", "Campos vazios preservam condições e sexo");
+Check(conditions.Count == 0 && patients[0].Sexo == "Masculino", "Condição vazia é removida na última linha; sexo vazio é preservado");
 Check(houses.Count == 1 && patients[0].HouseId == 1, "Residência criada por CEP e número");
 
 var second = await Import([
@@ -174,6 +180,30 @@ var allConditions = await Import([
     ["Maria Silva", "222", "sim", "sim", "sim", "sim", "sim", "sim", "sim", "sim", "sim", "sim"]
 ]);
 Check(conditions.Count(c => c.PatientId == parent.Id) == 10, "Todos os aliases de condições informados são reconhecidos");
+// Each supported absence spelling clears mapped health flags, including pregnancy.
+foreach (var absence in new[] { "", "   ", "não", "não informado", "Não Informada", "não informado/a" })
+{
+    await Import([
+        ["nome", "cns", "esta gestante", "hipertensao", "tuberculose", "hanseniase", "esta acamado", "esta domiciliado", "diagnostico problema de saude", "fumante", "cancer", "usa drogas"],
+        ["Maria Silva", "222", "sim", "sim", "sim", "sim", "sim", "sim", "sim", "sim", "sim", "sim"]
+    ]);
+    var cleared = await Import([
+        ["nome", "cns", "esta gestante", "hipertensao", "tuberculose", "hanseniase", "esta acamado", "esta domiciliado", "diagnostico problema de saude", "fumante", "cancer", "usa drogas"],
+        ["Maria Silva", "222", absence, absence, absence, absence, absence, absence, absence, absence, absence, absence]
+    ]);
+    Check(!conditions.Any(c => c.PatientId == parent.Id), $"Ausência '{absence}' remove todas as condições mapeadas");
+    Check(pregnancySyncs.Last() == (parent.Id, false), "Ausência de gestação sincroniza o episódio pelo serviço existente");
+    Check(cleared.UpdatedCount == 1 && cleared.Entries.Any(e => e.Changes.Contains("sim → não")), "Remoções contam como atualização e aparecem na auditoria");
+}
+await Import([["nome", "cns", "hipertensao", "diabetes"], ["Maria Silva", "222", "sim", "sim"]]);
+var invalidHealth = await Import([["nome", "cns", "hipertensao"], ["Maria Silva", "222", "talvez"]]);
+Check(conditions.Count(c => c.PatientId == parent.Id) == 2 && invalidHealth.Errors.Any(e => e.Contains("talvez")), "Valor inválido e coluna de saúde ausente preservam as condições anteriores");
+var personalBefore = Clone(patients.Single(p => p.Id == child.Id));
+await Import([["nome", "cns", "nome da mae", "nome do pai", "sexo", "data nascimento", "outra condicao de saude"], [personalBefore.Name, "111", "", "", "", "", ""]]);
+var personalAfter = patients.Single(p => p.Id == child.Id);
+Check(personalAfter.MotherName == personalBefore.MotherName && personalAfter.FatherName == personalBefore.FatherName &&
+      personalAfter.BirthDate == personalBefore.BirthDate && personalAfter.Sexo == personalBefore.Sexo && personalAfter.Observacao == personalBefore.Observacao,
+      "Células pessoais vazias preservam mãe, pai, nascimento, sexo e observações");
 var badDate = await Import([["nome", "cns", "data nascimento"], ["Jose Silva", "111", "31/99/2020"]]);
 Check(badDate.Errors.Any(e => e.Contains("data de nascimento inválida")) && patients.Single(p => p.HasSusNumber("111")).BirthDate == new DateTime(2010, 2, 1), "Data inválida é registrada e preserva nascimento anterior");
 Console.WriteLine("All import regression checks passed.");

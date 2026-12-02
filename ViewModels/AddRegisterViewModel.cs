@@ -835,6 +835,13 @@ namespace ACS_View.ViewModels
             return date;
         }
 
+        public ICommand ToggleConditionCommand => new Command<HealthConditions>(async condition =>
+        {
+            if (condition is null || _isLoadingPatient) return;
+            condition.Selected = !condition.Selected;
+            await SwitchConditionSelected(condition);
+        });
+
         private async Task SwitchConditionSelected(HealthConditions condition)
         {
             if (condition == null) return;

@@ -31,6 +31,7 @@ public partial class VisitRecordsViewModel : BaseViewModel
     [ObservableProperty] private string monthTitle = string.Empty;
     [ObservableProperty] private bool canGoPreviousMonth;
     [ObservableProperty] private bool canGoNextMonth;
+    [ObservableProperty] private bool hasRecords;
 
     public ICommand SelectStatusCommand { get; }
     public ICommand DeleteVisitCommand { get; }
@@ -55,6 +56,7 @@ public partial class VisitRecordsViewModel : BaseViewModel
             new("Ausentes", VisitStatus.Absent, false),
             new("Recusadas", VisitStatus.Refused, false)
         ]);
+        HasRecords = VisitGroups.Sum(group => group.VisitCount) > 0;
 
         SelectStatusCommand = new Command<VisitStatusFilterOption>(async option => await SelectStatusAsync(option));
         DeleteVisitCommand = new Command<int>(async id => await DeleteVisitAsync(id));
@@ -80,6 +82,7 @@ public partial class VisitRecordsViewModel : BaseViewModel
                 var groups = await visitsService.GetVisitRecordGroupsAsync(selectedMonth, selectedStatus);
                 VisitGroups = new ObservableCollection<VisitRecordDayGroupDto>(VisitRecordDayGroupDto.FromFamilies(groups));
                 var total = groups.Sum(group => group.Visits.Count);
+                HasRecords = total > 0;
                 FooterText = BuildFooterText(total);
                 UpdateMonthState();
                 loadedVersion = currentVersion;

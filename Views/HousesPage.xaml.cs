@@ -2,11 +2,20 @@ using ACS_View.ViewModels;
 
 namespace ACS_View.Views;
 
-public partial class HousesPage : ContentPage, IQueryAttributable
+public partial class HousesPage : ContentPage, ACS_View.Application.Interfaces.ITabReselectionAware, IQueryAttributable
 {
+    public async Task OnTabReselectedAsync(Func<bool> isStillActive)
+    {
+        await _viewModel.ResetTabAsync();
+        if (isStillActive()) ScrollToTopButtonController.ScrollToTop(HousesCollectionView, BackToTopButton);
+    }
+
     private readonly HousesPageViewModel _viewModel;
     private string? _lastMetricNavigationId;
     private bool _hasAppeared;
+#if WINDOWS
+    private string? _lastLegacyFilterKey;
+#endif
 
     public HousesPage(HousesPageViewModel viewModel)
     {
@@ -16,7 +25,7 @@ public partial class HousesPage : ContentPage, IQueryAttributable
 
     private void SearchBar_TextChanged(object sender, TextChangedEventArgs e)
     {
-        _viewModel.LoadHousesCommand.Execute(e.NewTextValue);
+        if (!_viewModel.IsResettingTab) _viewModel.LoadHousesCommand.Execute(e.NewTextValue);
     }
 
     public void ApplyQueryAttributes(IDictionary<string, object> query)
@@ -36,6 +45,14 @@ public partial class HousesPage : ContentPage, IQueryAttributable
             return;
         }
 
+#if WINDOWS
+        if (string.IsNullOrWhiteSpace(incomingNavigationId))
+        {
+            var incomingKey = filterKey?.ToString();
+            if (string.Equals(_lastLegacyFilterKey, incomingKey, StringComparison.Ordinal)) return;
+            _lastLegacyFilterKey = incomingKey;
+        }
+#endif
         _lastMetricNavigationId = incomingNavigationId;
         _viewModel.SetFilter(filterKey?.ToString());
 
@@ -48,6 +65,9 @@ public partial class HousesPage : ContentPage, IQueryAttributable
     protected override void OnAppearing()
     {
         base.OnAppearing();
+#if WINDOWS
+        if (Shell.Current is AppShell { IsRestoringTab: true }) return;
+#endif
         InputFocusGuard.ClearTextInputFocus(this);
         _hasAppeared = true;
         _ = _viewModel.LoadInitialHousesAsync();

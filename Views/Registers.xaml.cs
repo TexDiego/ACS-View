@@ -3,8 +3,19 @@ using ACS_View.ViewModels;
 
 namespace ACS_View.Views;
 
-public partial class Registers : ContentPage, IQueryAttributable
+public partial class Registers : ContentPage, ACS_View.Application.Interfaces.ITabReselectionAware, IQueryAttributable
 {
+    public async Task OnTabReselectedAsync(Func<bool> isStillActive)
+    {
+        Interlocked.Increment(ref _loadVersion);
+        // Keep consumed metric IDs/legacy condition so cached Shell queries stay consumed.
+        await _viewModel.ResetTabAsync();
+        if (!isStillActive()) return;
+#if WINDOWS
+        ((Desktop.DesktopRegisters)Content).ScrollToTop();
+#endif
+    }
+
     private readonly AddRegisterViewModel _addRegisterViewModel;
     private readonly IDialogService _dialogService;
     private readonly RegistersViewModel _viewModel;
@@ -78,6 +89,9 @@ public partial class Registers : ContentPage, IQueryAttributable
     protected override void OnAppearing()
     {
         base.OnAppearing();
+#if WINDOWS
+        if (Shell.Current is AppShell { IsRestoringTab: true }) return;
+#endif
         InputFocusGuard.ClearTextInputFocus(this);
         _hasAppeared = true;
 
@@ -131,7 +145,9 @@ public partial class Registers : ContentPage, IQueryAttributable
             var item = _viewModel.Patients.FirstOrDefault(r => r.Id == _viewModel.ScrollToId);
             if (item != null)
             {
+                var version = _loadVersion;
                 await Task.Delay(100);
+                if (version != _loadVersion || _viewModel.ScrollToId == 0) return;
 #if WINDOWS
                 ((Desktop.DesktopRegisters)Content).ScrollToPatient(item);
 #else

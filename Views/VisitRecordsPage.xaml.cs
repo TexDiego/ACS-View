@@ -10,6 +10,10 @@ public partial class VisitRecordsPage : ContentPage
     {
         InitializeComponent();
         BindingContext = this.viewModel = viewModel;
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(VisitRecordsViewModel.VisitGroups)) UpdateContext(0);
+        };
     }
 
     protected override void OnAppearing()
@@ -20,7 +24,14 @@ public partial class VisitRecordsPage : ContentPage
 
     private void CollectionView_Scrolled(object sender, ItemsViewScrolledEventArgs e)
     {
+        UpdateContext(e.FirstVisibleItemIndex);
         ScrollToTopButtonController.UpdateVisibility(BackToTopButton, e);
+    }
+
+    private void UpdateContext(int index)
+    {
+        var groups = viewModel.VisitGroups;
+        CurrentDateLabel.Text = groups.Count == 0 ? "" : groups[Math.Clamp(index, 0, groups.Count - 1)].Date.ToString("dd/MM/yyyy");
     }
 
     private void BackToTopButton_Clicked(object sender, EventArgs e)

@@ -12,6 +12,51 @@ public partial class AppShell : Shell
     private static bool routesRegistered;
     private readonly IServiceProvider _serviceProvider;
     private bool isThemeChangeHandlerRegistered;
+#if WINDOWS
+    private Platforms.Windows.DesktopShellNavigation? desktopNavigation;
+    private readonly ACS_View.Application.State.TabReselectionCoordinator<ShellSection> reselection = new();
+
+    internal bool IsRestoringTab => reselection.IsRunning;
+
+    internal async Task ReselectTabAsync(ShellSection section)
+    {
+        await reselection.TryRunAsync(section, () => Window?.Page == this ? CurrentItem?.CurrentItem : null, async Active =>
+        {
+            bool Guarded() => section.Navigation.NavigationStack.Where(p => p is not null)
+                .Any(p => (p is ITabReselectionGuard guard && !guard.CanLeaveForTabReselection) ||
+                    (p.BindingContext is ACS_View.ViewModels.BaseViewModel vm &&
+                     !ReferenceEquals(p, section.CurrentItem?.Content) && (vm.IsBusy || vm.IsRunning || vm.IsLoading)));
+            if (!Active() || Navigation.ModalStack.Count > 0 ||
+                desktopNavigation?.HasOpenPopup == true || Guarded()) return;
+            try
+            {
+                var stack = section.Navigation.NavigationStack.ToArray();
+                if (stack.Length > 1)
+                {
+                    // Unknown/future secondary pages may contain unsaved forms.
+                    // Require explicit consent rather than guessing from IsLoading.
+                    var dialogs = _serviceProvider.GetRequiredService<IDialogService>();
+                    var requiresConfirmation = stack.Skip(1).Any(page =>
+                        page is not ITabReselectionGuard guard || guard.RequiresTabReselectionConfirmation);
+                    if (requiresConfirmation && !await dialogs.ShowConfirmationAsync("Voltar ao início da aba",
+                        "Fechar as páginas abertas nesta aba? Alterações não salvas serão descartadas.", "Voltar ao início")) return;
+                    if (!Active() || Guarded() || Navigation.ModalStack.Count > 0 || desktopNavigation?.HasOpenPopup == true ||
+                        !stack.SequenceEqual(section.Navigation.NavigationStack)) return;
+                    await section.Navigation.PopToRootAsync(false);
+                }
+                if (!Active() || section.Navigation.NavigationStack.Count > 1 || Navigation.ModalStack.Count > 0) return;
+                if (CurrentPage is ITabReselectionAware aware)
+                    await aware.OnTabReselectedAsync(() => Active() && ReferenceEquals(CurrentPage, aware));
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Falha na resseleção da aba: {ex}");
+                if (Active()) await _serviceProvider.GetRequiredService<IDialogService>()
+                    .ShowAlertAsync("Navegação", "Não foi possível restaurar a aba. Tente novamente.");
+            }
+        });
+    }
+#endif
     internal LoginPage? LoginPage { get; private set; }
 #if !WINDOWS
     private readonly StatusBarBehavior statusBarThemeBehavior = new();
@@ -56,15 +101,41 @@ public partial class AppShell : Shell
         RegisterThemeChangeHandler();
         ApplyStatusBarTheme();
 #if WINDOWS
+        desktopNavigation ??= new Platforms.Windows.DesktopShellNavigation(this);
+        desktopNavigation.Refresh();
+        MainTabBar.HandlerChanged -= DesktopHandlerChanged;
+        MainTabBar.HandlerChanged += DesktopHandlerChanged;
+        Navigated -= DesktopNavigated;
+        Navigated += DesktopNavigated;
         if (Window?.Handler?.PlatformView is Microsoft.UI.Xaml.Window native)
-            native.DispatcherQueue.TryEnqueue(() => Platforms.Windows.DesktopWindowAppearance.UpdateNavigation(native.Content));
+            native.DispatcherQueue.TryEnqueue(() =>
+            {
+                desktopNavigation?.Refresh();
+                Platforms.Windows.DesktopWindowAppearance.UpdateNavigation(native.Content);
+            });
 #endif
     }
 
     private void OnUnloaded(object? sender, EventArgs e)
     {
         UnregisterThemeChangeHandler();
+#if WINDOWS
+        reselection.Invalidate();
+        MainTabBar.HandlerChanged -= DesktopHandlerChanged;
+        Navigated -= DesktopNavigated;
+        desktopNavigation?.Dispose();
+        desktopNavigation = null;
+#endif
     }
+
+#if WINDOWS
+    private void DesktopHandlerChanged(object? sender, EventArgs e) => desktopNavigation?.Refresh();
+    private void DesktopNavigated(object? sender, ShellNavigatedEventArgs e)
+    {
+        if (e.Source != ShellNavigationSource.PopToRoot) reselection.Invalidate();
+        desktopNavigation?.Refresh();
+    }
+#endif
 
     private void RegisterThemeChangeHandler()
     {

@@ -2,8 +2,14 @@ using ACS_View.ViewModels;
 
 namespace ACS_View.Views;
 
-public partial class AllVisits : ContentPage
+public partial class AllVisits : ContentPage, ACS_View.Application.Interfaces.ITabReselectionAware
 {
+    public async Task OnTabReselectedAsync(Func<bool> isStillActive)
+    {
+        if (isStillActive()) ScrollToTopButtonController.ScrollToTop(VisitsCollectionView, BackToTopButton);
+        await Task.CompletedTask;
+    }
+
     private readonly AllVisitsViewModel _viewModel;
 
     public AllVisits(AllVisitsViewModel _viewModel)
@@ -15,7 +21,14 @@ public partial class AllVisits : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+#if WINDOWS
+        if (Shell.Current is AppShell { IsRestoringTab: true }) return;
+#endif
+#if WINDOWS
+        _ = _viewModel.LoadVisitsAsync();
+#else
         _ = _viewModel.LoadVisitsAsync(force: true);
+#endif
     }
 
     private void CollectionView_Scrolled(object sender, ItemsViewScrolledEventArgs e)

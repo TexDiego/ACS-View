@@ -1,12 +1,15 @@
-﻿using ACS_View.Application.DTOs;
+using ACS_View.Application.DTOs;
 using ACS_View.Application.Interfaces;
 using ACS_View.Domain.Entities;
 using System.Text.Json;
 
 namespace ACS_View.Views;
 
-public sealed class ImportHistoryPage : ContentPage
+public sealed class ImportHistoryPage : ContentPage, ITabReselectionGuard
 {
+    public bool CanLeaveForTabReselection => true;
+    public bool RequiresTabReselectionConfirmation => false;
+
     private readonly IImportHistoryService historyService;
     private readonly CollectionView imports = new() { SelectionMode = SelectionMode.Single };
 

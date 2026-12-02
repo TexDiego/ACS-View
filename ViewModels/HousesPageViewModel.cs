@@ -69,6 +69,7 @@ namespace ACS_View.ViewModels
 
         private async Task SearchHousesAsync(string? search)
         {
+            if (IsResettingTab) return;
             Interlocked.Increment(ref _loadVersion);
             IsLoading = true;
             IsLoadingMore = false;
@@ -229,6 +230,20 @@ namespace ACS_View.ViewModels
             _throttleCts = new CancellationTokenSource();
 
             return _throttleCts.Token;
+        }
+
+        internal bool IsResettingTab { get; private set; }
+        internal async Task ResetTabAsync()
+        {
+            if (!HasActiveFilters && string.IsNullOrEmpty(SearchText) && !IsLoading && !IsLoadingMore &&
+                _loadedHousesCount <= PageSize && _loadedHousesVersion == DataChangeTracker.HousesVersion &&
+                _filterKey == DashboardFilterKeys.All) return;
+            _throttleCts?.Cancel();
+            Interlocked.Increment(ref _loadVersion);
+            IsResettingTab = true;
+            try { SearchText = string.Empty; }
+            finally { IsResettingTab = false; }
+            await ClearFiltersAsync();
         }
 
         private async Task ClearFiltersAsync()

@@ -162,7 +162,7 @@ namespace ACS_View.UseCases.Services
                 foreach (var condition in columns.ConditionColumnIndexes)
                 {
                     var value = GetCell(row, condition.ColumnIndex);
-                    if (!string.IsNullOrWhiteSpace(value) && ParseOptionalBoolean(value) is null)
+                    if (!string.IsNullOrWhiteSpace(value) && ParseImportedHealthCondition(value) is null)
                         result.Errors.Add($"Linha {rowIndex + 1}: {condition.ConditionName}: valor não reconhecido '{value}', preservado o dado anterior.");
                 }
                 var responsibleValue = GetCell(row, columns.IsFamilyResponsibleIndex);
@@ -265,7 +265,9 @@ namespace ACS_View.UseCases.Services
                     }
 
                     var explicitConditions = columns.ConditionColumnIndexes
-                        .Where(map => ParseOptionalBoolean(GetCell(row, map.ColumnIndex)) is not null)
+                        // A blank cell in a supplied health column clears the condition.
+                        // Missing columns and invalid values do not overwrite existing data.
+                        .Where(map => ParseImportedHealthCondition(GetCell(row, map.ColumnIndex)) is not null)
                         .Select(map => map.ConditionName).ToList();
                     var conditionsChanged = await SyncImportedConditionsAsync(patient.Id, explicitConditions, importedConditions, conditionChanges);
                     if (conditionsChanged) result.Details.Add($"Linha {rowIndex + 1}: condições de saúde atualizadas: {string.Join(", ", explicitConditions)}.");
@@ -663,6 +665,13 @@ namespace ACS_View.UseCases.Services
             }
 
             return null;
+        }
+
+        private static bool? ParseImportedHealthCondition(string value)
+        {
+            var key = ImportColumnAliases.Normalize(value);
+            if (key is "" or "naoinformado" or "naoinformada" or "naoinformadoa") return false;
+            return ParseOptionalBoolean(value);
         }
 
         private static bool? ParseOptionalBoolean(string value)

@@ -20,6 +20,7 @@ public partial class VetorialControlViewModel(IHouseService houseService) : Base
     private int territorialVersion = -1;
     private int territorialSession = -1;
     [ObservableProperty] private IReadOnlyList<VectorControlRow> items = [];
+    [ObservableProperty] private bool hasItems;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EmptyMessage))]
@@ -130,8 +131,11 @@ public partial class VetorialControlViewModel(IHouseService houseService) : Base
             }
 
             Items = rows;
-            loadedVersion = version; sessionVersion = session;
-            loadedSearch = query; loadedSearchMode = mode;
+            loadedVersion = version;
+            sessionVersion = session;
+            loadedSearch = query;
+            loadedSearchMode = mode;
+            HasItems = rows.Count > 0;
         }
         catch (Exception ex)
         {

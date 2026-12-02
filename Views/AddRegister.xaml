@@ -625,7 +625,11 @@
                                 LineBreakMode="WordWrap"
                                 FontSize="18"
                                 TextColor="{AppThemeBinding Light={StaticResource TextPrimary}, Dark={StaticResource DarkTextPrimary}}"
-                                Opacity="0.8"/>
+                                Opacity="0.8">
+                                <Label.GestureRecognizers>
+                                    <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.ToggleConditionCommand}" CommandParameter="{Binding .}"/>
+                                </Label.GestureRecognizers>
+                            </Label>
 
                             <CheckBox
                                 Grid.Row="0"

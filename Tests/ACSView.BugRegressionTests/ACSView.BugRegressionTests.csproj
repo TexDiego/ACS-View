@@ -67,6 +67,12 @@
     <Compile Include="../../Infrastructure/Data/SQLite/SQLitePatientBolsaFamiliaRepository.cs" />
     <Compile Include="../../UseCases/Services/DashboardMetricsService.cs" />
     <Compile Include="../../Application/Interfaces/IDashboardMetricsService.cs" />
-    <Compile Include="../ACSView.MigrationTests/PopupViewModelPlatform.cs" />
+
+    <Compile Include="../../ViewModels/RegistersViewModel.cs" />
+    <Compile Include="../../ViewModels/HousesPageViewModel.cs" />
+    <Compile Include="../../Application/Interfaces/IPersonsInfoPopupService.cs" />
+    <Compile Include="../../Application/Interfaces/IPopupService.cs" />
+    <Compile Include="../../Application/Interfaces/IDialogService.cs" />
+    <Compile Include="../../Application/State/TabReselectionCoordinator.cs" />
   </ItemGroup>
 </Project>

@@ -12,6 +12,10 @@ public partial class VetorialControl : ContentPage
 	{
 		BindingContext = viewModel;
         InitializeComponent();
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(VetorialControlViewModel.Items)) UpdateContext(0);
+        };
 	}
     protected override async void OnAppearing()
     {
@@ -28,6 +32,7 @@ public partial class VetorialControl : ContentPage
 
     private void CollectionView_Scrolled(object sender, ItemsViewScrolledEventArgs e)
     {
+        UpdateContext(e.FirstVisibleItemIndex);
 #if ANDROID
         // MAUI accumulates scroll deltas on Android. A jump can leave that offset stale.
         if (VectorControlCollectionView.Handler?.PlatformView is AndroidX.RecyclerView.Widget.RecyclerView recycler)
@@ -37,6 +42,28 @@ public partial class VetorialControl : ContentPage
         }
 #endif
         BackToTopButton.IsVisible = e.VerticalOffset > 0;
+    }
+
+    private void UpdateContext(int index)
+    {
+        var items = ((VetorialControlViewModel)BindingContext).Items;
+        // When headers are at the top, show the context of the first residence below them.
+        index = Math.Max(index, 0);
+        while (index < items.Count - 1 && items[index].Kind != ACS_View.Application.DTOs.VectorRowKind.Residence)
+            index++;
+        string sector = "", block = "";
+        for (var i = Math.Min(Math.Max(index, 0), items.Count - 1); i >= 0; i--)
+        {
+            if (items[i].Kind == ACS_View.Application.DTOs.VectorRowKind.Block && block.Length == 0)
+                block = items[i].Title;
+            if (items[i].Kind == ACS_View.Application.DTOs.VectorRowKind.Sector)
+            {
+                sector = items[i].Title;
+                break;
+            }
+        }
+        CurrentSectorLabel.Text = sector;
+        CurrentBlockLabel.Text = block;
     }
 
     private void BackToTopButton_Clicked(object sender, EventArgs e)

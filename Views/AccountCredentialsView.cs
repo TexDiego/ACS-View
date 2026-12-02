@@ -22,6 +22,7 @@ internal sealed class AccountCredentialsView : ContentView
     private readonly CheckBox saved = new();
     private bool busy;
     private IDisposable? codeInteraction;
+    internal bool IsProcessing => busy;
     public bool ShowingCode => codePanel.IsVisible;
     public event EventHandler? RecoveryCodeShown;
     public void UseParentScrolling()

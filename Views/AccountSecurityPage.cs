@@ -2,8 +2,10 @@ using ACS_View.Application.Interfaces;
 
 namespace ACS_View.Views;
 
-public sealed class AccountSecurityPage : ContentPage
+public sealed class AccountSecurityPage : ContentPage, ACS_View.Application.Interfaces.ITabReselectionGuard
 {
+    public bool CanLeaveForTabReselection => !form.ShowingCode && !form.IsProcessing;
+
     private readonly AccountCredentialsView form;
 #if WINDOWS
     private readonly WindowsHelloSettingsView biometrics;

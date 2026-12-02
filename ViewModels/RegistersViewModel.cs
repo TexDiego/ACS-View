@@ -1,4 +1,4 @@
-﻿using ACS_View.Domain.Entities;
+using ACS_View.Domain.Entities;
 using ACS_View.Application.Interfaces;
 using ACS_View.Domain.ValueObjects;
 using ACS_View.Application.DTOs;
@@ -75,6 +75,8 @@ namespace ACS_View.ViewModels
             EnsureCurrentSessionState();
 
             _filterKey = string.IsNullOrWhiteSpace(filterKey) ? "ALL" : filterKey;
+            Interlocked.Increment(ref _loadVersion);
+            _listFilter = _listFilter.Clone();
             _listFilter.FilterKey = _filterKey;
             Condition = GetFilterTitle(_filterKey);
             UpdateFilterState();
@@ -87,6 +89,8 @@ namespace ACS_View.ViewModels
 
         private async Task SearchPatientsAsync(string? search)
         {
+            if (IsResettingTab) return;
+            Interlocked.Increment(ref _loadVersion);
             var cancellationToken = ResetSearchDebounce();
 
             try
@@ -112,6 +116,8 @@ namespace ACS_View.ViewModels
         {
             var normalizedSearch = search?.Trim() ?? string.Empty;
             var loadVersion = Interlocked.Increment(ref _loadVersion);
+            var filter = _listFilter.Clone();
+            var filterKey = _filterKey;
 
             if (useDebounce)
             {
@@ -125,7 +131,7 @@ namespace ACS_View.ViewModels
 
             try
             {
-                var result = await _patientService.GetPatientListAsync(normalizedSearch, 0, PageSize, _listFilter);
+                var result = await _patientService.GetPatientListAsync(normalizedSearch, 0, PageSize, filter);
                 if (loadVersion != _loadVersion)
                 {
                     return;
@@ -135,13 +141,14 @@ namespace ACS_View.ViewModels
 
                 RunOnMainThread(() =>
                 {
+                    if (loadVersion != _loadVersion) return;
                     Patients = firstPage;
                     TotalRecords = result.TotalCount;
                     _loadedPatientsCount = Patients.Count;
                     _hasMorePatients = _loadedPatientsCount < TotalRecords;
                     _loadedPatientsVersion = DataChangeTracker.PatientsVersion;
                     _lastLoadedSearch = normalizedSearch;
-                    _lastLoadedFilter = _filterKey;
+                    _lastLoadedFilter = filterKey;
                 });
             }
             catch (Exception ex)
@@ -178,7 +185,7 @@ namespace ACS_View.ViewModels
 
             try
             {
-                var result = await _patientService.GetPatientListAsync(SearchText, _loadedPatientsCount, PageSize, _listFilter);
+                var result = await _patientService.GetPatientListAsync(SearchText, _loadedPatientsCount, PageSize, _listFilter.Clone());
                 if (loadVersion != _loadVersion) return;
 
                 await MainThread.InvokeOnMainThreadAsync(() =>
@@ -304,10 +311,23 @@ namespace ACS_View.ViewModels
             await RefreshPatientsAsync(SearchText, useDebounce: false);
         }
 
+        internal bool IsResettingTab { get; private set; }
+
+        internal async Task ResetTabAsync()
+        {
+            ScrollToId = 0;
+            if (!HasActiveFilters && !IsLoading && !IsLoadingMore && _loadedPatientsCount <= PageSize &&
+                _loadedPatientsVersion == DataChangeTracker.PatientsVersion) return;
+            await ClearFiltersAsync();
+        }
+
         private async Task ClearFiltersAsync()
         {
             _searchCts?.Cancel();
-            SearchText = string.Empty;
+            Interlocked.Increment(ref _loadVersion);
+            IsResettingTab = true;
+            try { SearchText = string.Empty; }
+            finally { IsResettingTab = false; }
             _filterKey = "ALL";
             _listFilter = new PatientListFilterDto();
             Condition = GetFilterTitle(_filterKey);

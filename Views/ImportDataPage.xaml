@@ -13,10 +13,10 @@
                 <VerticalStackLayout Spacing="12">
                     <Label Text="Pacientes e residências" Style="{StaticResource SectionTitle}"/>
 
-                    <Label Text="Selecione arquivos de pacientes e/ou residências. O conteúdo é reconhecido automaticamente; as residências são importadas primeiro. As planilhas complementam os cadastros, condições de saúde e vínculos familiares."
+                    <Label Text="Selecione arquivos de pacientes e/ou residências. O conteúdo é reconhecido automaticamente; as residências são importadas primeiro. As planilhas atualizam os cadastros, condições de saúde e vínculos familiares."
                            Style="{StaticResource BodyMuted}"
                            LineBreakMode="WordWrap"/>
-                    <Label Text="As colunas equivalentes são reconhecidas automaticamente. Campos ausentes ou vazios preservam o cadastro; valores preenchidos atualizam os dados. As observações são complementadas."
+                    <Label Text="As colunas equivalentes são reconhecidas automaticamente. Nas colunas de saúde presentes na planilha, células vazias, “não” ou “não informado/a” removem a marcação da condição. Colunas ausentes e valores de saúde não reconhecidos preservam os dados anteriores. Dados pessoais vazios, como nome dos pais, preservam o cadastro. As observações são complementadas."
                            LineBreakMode="WordWrap" Style="{StaticResource BodyMuted}"/>
 
                     <Button Text="Selecionar planilhas"

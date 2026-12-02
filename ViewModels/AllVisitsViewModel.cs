@@ -19,15 +19,27 @@ public partial class AllVisitsViewModel : BaseViewModel
     public ICommand OpenRecordsCommand => new Command(async () => await NavigateToAsync("visitrecords"));
     public ICommand OpenSuggestionsCommand => new Command(async () => await NavigateToAsync("visitsuggestions"));
     public ICommand GoToHouseCommand => new Command<int>(async id => await GoToHouse(id));
-    public ICommand Refresh => new Command(async () => await LoadVisitsAsync());
+    public ICommand Refresh => new Command(async () => await LoadVisitsAsync(force: true));
 
     public AllVisitsViewModel(IVisitsService visitsService)
     {
         this.visitsService = visitsService;
     }
 
+#if WINDOWS
+    private DateTime loadedDay;
+    private int loadedVersion = -1;
+    private int loadedSession = -1;
+    private bool refreshing;
+#endif
     internal async Task LoadVisitsAsync(bool force = false)
     {
+#if WINDOWS
+        var version = DataChangeTracker.MetricsVersion;
+        var session = DataChangeTracker.SessionVersion;
+        if (refreshing || (!force && loadedDay == DateTime.Today && loadedVersion == version && loadedSession == session)) return;
+        refreshing = true;
+#endif
         IsLoading = true;
 
         try
@@ -41,6 +53,11 @@ public partial class AllVisitsViewModel : BaseViewModel
                 var suggestions = await visitsService.GetVisitSuggestionsAsync(DateTime.Today);
                 SuggestionsPreview = new ObservableCollection<VisitSuggestionDto>(suggestions.Take(5));
                 HasSuggestions = SuggestionsPreview.Count > 0;
+#if WINDOWS
+                loadedDay = DateTime.Today;
+                loadedVersion = version;
+                loadedSession = session;
+#endif
 
             });
         }
@@ -51,6 +68,9 @@ public partial class AllVisitsViewModel : BaseViewModel
         }
         finally
         {
+#if WINDOWS
+            refreshing = false;
+#endif
             IsLoading = false;
         }
     }

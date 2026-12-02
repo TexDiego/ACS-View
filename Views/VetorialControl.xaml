@@ -71,40 +71,40 @@
 
     <Grid
         Padding="16,0"
-        RowDefinitions="Auto,*"
+        RowDefinitions="Auto,Auto,*"
         RowSpacing="0">
 
         <FlexLayout
             Direction="Row"
-            Wrap="Wrap" 
+            Wrap="Wrap"
             AlignItems="Center"
-            Margin="0,12,0,16">
+            Margin="0,12,0,0">
 
-            <Picker 
+            <Picker
                 FlexLayout.Basis="240"
                 ItemsSource="{Binding SearchModes}"
                 SelectedIndex="{Binding SearchModeIndex, Mode=TwoWay}"/>
 
-            <Border 
+            <Border
                 Style="{StaticResource SearchPanel}"
                 StrokeShape="RoundRectangle 5"
                 FlexLayout.Grow="1"
                 FlexLayout.Basis="300"
                 Margin="2 ,0,0,0"
                 Padding="0">
-                
-                <SearchBar 
-                    Placeholder="{Binding SearchPlaceholder}" 
+
+                <SearchBar
+                    Placeholder="{Binding SearchPlaceholder}"
                     Text="{Binding SearchText, Mode=TwoWay}"
-                    SearchCommand="{Binding SearchCommand}" 
+                    SearchCommand="{Binding SearchCommand}"
                     MaxLength="80"/>
             </Border>
-            
+
         </FlexLayout>
 
         <CollectionView
             x:Name="VectorControlCollectionView"
-            Grid.Row="1"
+            Grid.Row="2"
             ItemsSource="{Binding Items}"
             ItemTemplate="{StaticResource Rows}"
             SelectionMode="None"
@@ -126,14 +126,42 @@
 
         </CollectionView>
 
-        <ActivityIndicator
+        <Border
             Grid.Row="1"
+            Grid.RowSpan="2"
+            Style="{StaticResource CountPill}"
+            VerticalOptions="Start"
+            Margin="0,5,0,0"
+            Padding="10,2"
+            IsVisible="{Binding HasItems}">
+
+            <HorizontalStackLayout
+                Spacing="16"
+                Padding="8,4,8,8"
+                VerticalOptions="Center">
+
+                <Label
+                    x:Name="CurrentSectorLabel"
+                    Style="{StaticResource SectionTitle}"
+                    VerticalOptions="Center"
+                    VerticalTextAlignment="Center"/>
+
+                <Label
+                    x:Name="CurrentBlockLabel"
+                    Style="{StaticResource BodyMuted}"
+                    VerticalOptions="Center"
+                    VerticalTextAlignment="Center"/>
+            </HorizontalStackLayout>
+        </Border>
+
+        <ActivityIndicator
+            Grid.Row="2"
             IsRunning="{Binding IsLoading}"
             IsVisible="{Binding IsLoading}"/>
 
         <ImageButton
             x:Name="BackToTopButton"
-            Grid.RowSpan="2"
+            Grid.RowSpan="3"
             ZIndex="1"
             Opacity="1"
             Source="{controls:ThemedIcon Icon=ArrowCircleUp24, Role=OnContainer}"

@@ -10,4 +10,8 @@ await HouseNumberFilterTests.Run(directory, (pass, message) => {
     if (!pass) throw new InvalidOperationException(message);
     checks++; Console.WriteLine("PASS: " + message);
 });
+await ShellNavigationRegressionTests.Run((pass, message) => {
+    if (!pass) throw new InvalidOperationException(message);
+    checks++; Console.WriteLine("PASS: " + message);
+});
 Console.WriteLine($"{checks} bug regression checks passed.");

@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="sqlite-net-base" Version="1.9.172" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.2" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <Compile Include="../../Domain/**/*.cs" />
+    <Compile Include="../../Application/Backups/*.cs" />
+    <Compile Include="../../Application/DTOs/*.cs" />
+    <Compile Include="../../Application/Security/*.cs" />
+    <Compile Include="../../Application/Interfaces/IDatabaseService.cs" />
+    <Compile Include="../../Application/Interfaces/IDatabaseBackupService.cs" />
+    <Compile Include="../../Application/Interfaces/ICurrentUserContext.cs" />
+    <Compile Include="../../Application/Interfaces/IAuthService.cs" />
+    <Compile Include="../../Application/Interfaces/IWindowsHelloService.cs" />
+    <Compile Include="../../Application/Interfaces/ILocalBiometricVault.cs" />
+    <Compile Include="../../Infrastructure/Data/Migrations/*.cs" />
+    <Compile Include="../../Infrastructure/Data/Backups/*.cs" />
+    <Compile Include="../../Infrastructure/Services/CurrentUserContext.cs" />
+    <Compile Include="../../Infrastructure/Services/UnavailableWindowsHelloService.cs" />
+    <Compile Include="../../UseCases/Services/DatabaseService.cs" />
+    <Compile Include="../../UseCases/Services/DatabaseBackupService.cs" />
+    <Compile Include="../../UseCases/Services/EncryptedBackupService.cs" />
+    <Compile Include="../../UseCases/Services/AuthService.cs" />
+    <Compile Include="../../UseCases/Services/WindowsHelloEnrollment.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../Application/Querying/*.cs" />
+    <Compile Include="../../Application/Interfaces/IDashboardMetricsService.cs" />
+    <Compile Include="../../Application/Interfaces/IDashboardMetricPreferencesService.cs" />
+    <Compile Include="../../Application/Interfaces/IDashboardMetricResolver.cs" />
+    <Compile Include="../../Application/Interfaces/IMonthlySnapshotService.cs" />
+    <Compile Include="../../Application/Interfaces/IStatisticsService.cs" />
+    <Compile Include="../../UseCases/Services/DashboardMetricsService.cs" />
+    <Compile Include="../../UseCases/Services/DashboardMetricResolver.cs" />
+    <Compile Include="../../UseCases/Services/MonthlySnapshotService.cs" />
+    <Compile Include="../../UseCases/Services/MonthlyDemographicAggregation.cs" />
+    <Compile Include="../../UseCases/Services/VisitMonthlyAggregation.cs" />
+    <Compile Include="../../UseCases/Services/StatisticsService.cs" />
+  </ItemGroup>
+  <ItemGroup><Compile Include="../ACSView.BackupTests/Platform.cs" /></ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../ViewModels/MonthlyConsolidationViewModel.cs" />
+    <Compile Include="../../ViewModels/StatisticsViewModel.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="ExcelDataReader" Version="3.8.0" />
+    <PackageReference Include="HtmlAgilityPack" Version="1.12.4" /><PackageReference Include="MimeKitLite" Version="4.14.0" />
+    <Compile Include="../../UseCases/Services/VisitImportService.cs" />
+    <Compile Include="../../UseCases/Services/VisitsService.cs" />
+    <Compile Include="../../Application/Interfaces/IVisitsService.cs" />
+    <Compile Include="../../UseCases/Services/SpreadsheetReader.cs" />
+    <Compile Include="../../UseCases/Services/HtmlSpreadsheetReader.cs" />
+    <Compile Include="../../UseCases/Services/ISpreadsheetReader.cs" />
+  </ItemGroup>
+  <ItemGroup><Compile Include="../../Controls/Charts/HistoricalChartLayout.cs" /></ItemGroup>
+</Project>

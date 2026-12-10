@@ -9,15 +9,15 @@ namespace ACS_View.UseCases.Services
 {
     internal class DashboardMetricsService(IDatabaseService db, ICurrentUserContext currentUserContext) : IDashboardMetricsService
     {
-        private const string ActivePatientClause = "COALESCE(IsActive, 1) = 1";
-        private const string ActivePatientAliasClause = "COALESCE(p.IsActive, 1) = 1";
+        private const string ActivePatientClause = "COALESCE(IsActive, 1) = 1 AND TerritoryStatus=0";
+        private const string ActivePatientAliasClause = "COALESCE(p.IsActive, 1) = 1 AND p.TerritoryStatus=0";
 
         private readonly SQLiteAsyncConnection _connection = db.Connection;
 
-        public async Task<DashboardMetricsDto> GetMetricsAsync()
+        public async Task<DashboardMetricsDto> GetMetricsAsync(DateTime? referenceDate = null)
         {
             var userId = currentUserContext.RequireCurrentUserId();
-            var today = DateTime.Today;
+            var today = (referenceDate ?? DateTime.Today).Date;
             var elderlyCutoff = today.AddYears(-60);
             var childrenUnder6Cutoff = today.AddYears(-6);
 
@@ -69,7 +69,7 @@ namespace ACS_View.UseCases.Services
                       AND {ActivePatientAliasClause}
                     """,
                     userId),
-                TotalGestantesCadastradas = await CountPatientsByFilterAsync(DashboardFilterKeys.Pregnant),
+                TotalGestantesCadastradas = await CountPatientsByFilterAsync(DashboardFilterKeys.Pregnant, today),
                 TotalIdosos = await _connection.ExecuteScalarAsync<int>(
                     $"SELECT COUNT(*) FROM Patient WHERE UserId = ? AND {ActivePatientClause} AND BirthDate <= ?",
                     userId,
@@ -78,19 +78,19 @@ namespace ACS_View.UseCases.Services
                     $"SELECT COUNT(*) FROM Patient WHERE UserId = ? AND {ActivePatientClause} AND BirthDate > ?",
                     userId,
                     childrenUnder6Cutoff),
-                TotalCriancasVacinacaoAtrasada = await CountPatientsByFilterAsync(DashboardFilterKeys.ChildrenOverdueVaccines),
+                TotalCriancasVacinacaoAtrasada = await CountPatientsByFilterAsync(DashboardFilterKeys.ChildrenOverdueVaccines, today),
                 TotalMulheres25a64 = await _connection.ExecuteScalarAsync<int>(
                     $"SELECT COUNT(*) FROM Patient WHERE UserId = ? AND {ActivePatientClause} AND Sexo = ? COLLATE NOCASE AND BirthDate <= ? AND BirthDate > ?",
                     userId,
                     "Feminino",
                     today.AddYears(-25),
                     today.AddYears(-65)),
-                TotalInativos = await _connection.Table<Patient>().CountAsync(p => p.UserId == userId && !p.IsActive)
+                TotalInativos = await _connection.Table<Patient>().CountAsync(p => p.UserId == userId && !p.IsActive && p.TerritoryStatus == ACS_View.Domain.Enums.PatientTerritoryStatus.InArea)
             };
             return metrics;
         }
 
-        public async Task<List<DashboardCidsDTO>> GetCidMetricsAsync()
+        public async Task<List<DashboardCidsDTO>> GetCidMetricsAsync(IEnumerable<string>? includeCodes = null)
         {
             const string query = @"
                 SELECT sc.Code AS Cid,
@@ -101,12 +101,17 @@ namespace ACS_View.UseCases.Services
                 INNER JOIN CidSubcategory sc ON sc.Id = pc.CidId
                 WHERE pc.UserId = ?
                   AND p.UserId = ?
-                  AND COALESCE(p.IsActive, 1) = 1
+                  AND COALESCE(p.IsActive, 1) = 1 AND p.TerritoryStatus=0
                 GROUP BY sc.Code, sc.Description
                 ORDER BY Quantity DESC, sc.Code";
 
             var userId = currentUserContext.RequireCurrentUserId();
-            return await _connection.QueryAsync<DashboardCidsDTO>(query, userId, userId);
+            var result = await _connection.QueryAsync<DashboardCidsDTO>(query, userId, userId);
+            var missing = (includeCodes ?? []).Except(result.Select(x => x.Cid), StringComparer.OrdinalIgnoreCase).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (missing.Length > 0)
+                result.AddRange(await _connection.QueryAsync<DashboardCidsDTO>(
+                    $"SELECT Code AS Cid, Description, 0 AS Quantity FROM CidSubcategory WHERE Code IN ({string.Join(',',missing.Select(_=>"?"))}) COLLATE NOCASE", missing.Cast<object>().ToArray()));
+            return result;
         }
 
         public async Task<List<ConditionsDTO>> GetConditionsAsync()
@@ -119,7 +124,7 @@ namespace ACS_View.UseCases.Services
                 WHERE pc.PatientId IS NOT NULL
                   AND pc.UserId = ?
                   AND p.UserId = ?
-                  AND COALESCE(p.IsActive, 1) = 1
+                  AND COALESCE(p.IsActive, 1) = 1 AND p.TerritoryStatus=0
                 GROUP BY pc.Description
                 ORDER BY Quantity DESC;";
 
@@ -161,12 +166,12 @@ namespace ACS_View.UseCases.Services
             return conditions;
         }
 
-        public async Task<int> CountPatientsByFilterAsync(string filterKey)
+        public async Task<int> CountPatientsByFilterAsync(string filterKey, DateTime? referenceDate = null)
         {
-            var whereParts = new List<string> { "p.UserId = ?" };
+            var whereParts = new List<string> { "p.UserId = ?", "p.TerritoryStatus=0" };
             var parameters = new List<object> { currentUserContext.RequireCurrentUserId() };
 
-            PatientFilterSqlBuilder.AddFilterClause(filterKey, whereParts, parameters);
+            PatientFilterSqlBuilder.AddFilterClause(filterKey, whereParts, parameters, referenceDate);
 
             var whereClause = whereParts.Count == 0 ? string.Empty : $"WHERE {string.Join(" AND ", whereParts)}";
 

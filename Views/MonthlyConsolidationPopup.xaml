@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<tk:Popup xmlns="http://schemas.microsoft.com/dotnet/2021/maui" xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml" xmlns:tk="http://schemas.microsoft.com/dotnet/2022/maui/toolkit" xmlns:vm="clr-namespace:ACS_View.ViewModels" x:Class="ACS_View.Views.MonthlyConsolidationPopup" x:TypeArguments="x:Boolean" x:DataType="vm:MonthlyClosingPopupViewModel" BackgroundColor="Transparent" Padding="0" WidthRequest="{Binding PopupWidth}">
+    <Border Style="{StaticResource CardBorder}"><VerticalStackLayout Spacing="14">
+        <Label Text="Consolidado mensal concluído" Style="{StaticResource SectionTitle}"/>
+        <Label Text="{Binding Message}"/>
+        <Button Text="Visualizar consolidado" Style="{StaticResource Buttons}" Clicked="ViewClicked"/>
+        <Button Text="Agora não" Style="{StaticResource PrimaryOutlineButton}" Clicked="LaterClicked"/>
+    </VerticalStackLayout></Border>
+</tk:Popup>

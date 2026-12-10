@@ -21,7 +21,7 @@ internal sealed class DesktopPopupLayout : IDisposable
         hasFixedViewport = popup is Views.FilterPopup or Views.ParentPatientPickerPopup
             or Views.VisitPage or Views.AddMetricPopup or Views.PersonsInfo or Views.RegistrationConditionPopup;
 
-        if (!hasFixedViewport)
+        if (!hasFixedViewport && popup is not Views.CareNotificationsPopup)
         {
             // Long messages and forms remain reachable on a short window. Lists
             // inside this viewport receive their own finite height below.
@@ -79,7 +79,9 @@ internal sealed class DesktopPopupLayout : IDisposable
             }
             else if (view is ScrollView || (view is Layout or Border && maximumHeights[view] < double.PositiveInfinity))
             {
-                view.MaximumHeightRequest = availableHeight - 32;
+                view.MaximumHeightRequest = popup is Views.CareNotificationsPopup
+                    ? Math.Max(1, Math.Min(maximumHeights[view], availableHeight - 112))
+                    : availableHeight - 32;
             }
         }
 

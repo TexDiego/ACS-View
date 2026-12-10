@@ -41,10 +41,6 @@
                 IsEnabled="{Binding CanAddMetric}"
                 Clicked="AddMetricButton_Clicked"/>
 
-            <Button
-                Text="Notificações"
-                Style="{StaticResource GhostButton}"
-                Clicked="NotificationsButton_Clicked"/>
         </VerticalStackLayout>
     </Border>
 </tk:Popup>

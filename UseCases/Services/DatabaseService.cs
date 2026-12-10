@@ -22,6 +22,7 @@ namespace ACS_View.UseCases.Services
                 if (_initialized) return;
                 await Connection.ExecuteScalarAsync<int>("PRAGMA secure_delete = ON");
                 await new SchemaMigrator(Connection).RunAsync();
+                await Task.Run(()=>RemovedMapModule.RemovePublicFiles(Path.GetDirectoryName(Connection.DatabasePath)!));
                 // Retain the existing credential upgrade, including secure removal of plaintext.
                 // Its intentional security changes are separate from relational preservation.
                 await MigrateUserTableAsync();

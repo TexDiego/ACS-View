@@ -22,6 +22,7 @@ var context = new UserContext();
 var service = new NoteReminderService(store, scheduler, context, new Clock(now));
 void Reset(int count = 1)
 {
+    store.Published.Clear();
     store.Notes.Clear(); scheduler.Pending.Clear(); scheduler.ScheduleCalls = 0;
     scheduler.Enabled = true; scheduler.Accept = true; scheduler.ReportPending = true;
     scheduler.FailCancel = false; scheduler.ThrowScheduleOnce = false; store.FailWriteOnce = false;
@@ -80,6 +81,9 @@ scheduler.Pending[99] = new(99, now.AddHours(1), "orphan");
 scheduler.Pending[-1] = new(-1, now.AddHours(1), "other category");
 await service.ReconcileAsync();
 Check(store.Notes[0].NotifyOn is null && !scheduler.Pending.ContainsKey(1), "Expired reminder cleared without rescheduling");
+Check(store.Published.Count == 1 && store.Published[0].Id == 1, "Due reminder is published internally before the OS request is cleared");
+await service.ReconcileAsync();
+Check(store.Published.Count == 1, "Reconciliation does not publish a reminder twice");
 Check(!scheduler.Pending.ContainsKey(99) && scheduler.Pending.ContainsKey(-1), "Orphan removed and other category preserved");
 store.Notes[0] = store.Notes[0] with { NotifyOn = now.AddHours(1) };
 scheduler.Pending[1] = new(1, now.AddHours(2), "interrupted");
@@ -115,7 +119,16 @@ sealed class Clock(DateTime now) : TimeProvider
 sealed class Store : INoteReminderStore
 {
     public List<StoredNoteReminder> Notes { get; } = [];
+    public List<StoredNoteReminder> Published { get; } = [];
     public bool FailWriteOnce { get; set; }
+    public async Task PublishDueAsync(DateTime now)
+    {
+        foreach (var note in Notes.Where(note => note.NotifyOn <= now).ToList())
+        {
+            await SetAsync(note, null, null);
+            Published.Add(note);
+        }
+    }
     public Task<IReadOnlyList<StoredNoteReminder>> GetAllAsync() => Task.FromResult<IReadOnlyList<StoredNoteReminder>>(Notes.ToList());
     public Task SetAsync(StoredNoteReminder note, DateTime? notifyOn, string? message)
     {

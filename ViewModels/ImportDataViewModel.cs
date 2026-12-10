@@ -1,4 +1,4 @@
-﻿using ACS_View.Application.DTOs;
+using ACS_View.Application.DTOs;
 using ACS_View.Application.Interfaces;
 using CommunityToolkit.Mvvm.ComponentModel;
 using System.Diagnostics;
@@ -63,7 +63,13 @@ public partial class ImportDataViewModel(
             await Task.Run(() => bolsaFamiliaImportService.ApplyAsync(preview, file.FileName, token), token);
             ImportProgress = 1;
             ImportProgressText = "Bolsa Família atualizado.";
-            await DisplayAlertAsync("Importação concluída", preview.Summary + "\nConsulte os detalhes no histórico de importações.");
+            var duplicateDetails = preview.DuplicateConflictCount > 0
+                ? "\n\nDuplicatas da planilha foram ignoradas; os demais beneficiários foram processados.\n" +
+                  string.Join("\n", preview.DuplicateWarnings.Take(5)) +
+                  (preview.DuplicateWarnings.Count > 5 ? "\nHá outras duplicatas listadas no histórico." : "")
+                : string.Empty;
+            await DisplayAlertAsync(preview.DuplicateConflictCount > 0 ? "Importação concluída com pendências" : "Importação concluída",
+                preview.Summary + duplicateDetails + "\nConsulte os detalhes no histórico de importações.");
         }
         catch (OperationCanceledException)
         {
@@ -161,13 +167,7 @@ public partial class ImportDataViewModel(
                     total.IgnoredCount += result.IgnoredCount;
                     total.Errors.AddRange(result.Errors);
                     total.Entries.AddRange(result.Entries);
-                    foreach (var entry in result.Entries)
-                    {
-                        if (entry.EntityType == "Paciente" && entry.RowNumber > 0 && entry.RecordId is > 0)
-                        {
-                            readPatientIds.Add(entry.RecordId.Value);
-                        }
-                    }
+                    readPatientIds.UnionWith(result.IdentifiedPatientIds);
                     PatientImportSummary = $"{index + 1}/{detected.Count} arquivos · {FormatPatientCount(readPatientIds.Count)} · " + BuildSummary(total.ImportedCount, total.UpdatedCount, total.IgnoredCount);
                 }
                 catch (OperationCanceledException) { throw; }

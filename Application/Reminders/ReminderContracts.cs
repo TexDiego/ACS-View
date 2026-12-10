@@ -6,6 +6,7 @@ public sealed record PendingNoteReminder(int Id, DateTime NotifyOn, string Messa
 public interface INoteReminderStore
 {
     Task<IReadOnlyList<StoredNoteReminder>> GetAllAsync();
+    Task PublishDueAsync(DateTime now);
     Task SetAsync(StoredNoteReminder note, DateTime? notifyOn, string? message);
 }
 

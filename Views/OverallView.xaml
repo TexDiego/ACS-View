@@ -28,9 +28,11 @@
             Order="Secondary"
             Command="{Binding AddMetric}"/>
         <ToolbarItem
+            x:Name="NotificationsToolbarItem"
             Text="Notificações"
-            Order="Secondary"
-            Command="{Binding OpenNotifications}"/>
+            Order="Primary"
+            IconImageSource="care_bell.png"
+            Clicked="OnNotificationsClicked"/>
     </ContentPage.ToolbarItems>
 
     <Grid Padding="16,16,16,0" RowDefinitions="auto,*" RowSpacing="14">

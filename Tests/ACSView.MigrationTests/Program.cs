@@ -14,6 +14,12 @@ var checks=0;
 var directory=Path.Combine(Path.GetTempPath(),"acs-relational-"+Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(directory);
 // Synthetic only. Keep failed fixtures in temp for investigation, never in Git.
+await VisitImportTests.Run(directory, Check);
+if (args.Contains("--visit-import"))
+{
+    Console.WriteLine($"Visit import checks passed: {checks}");
+    return;
+}
 await VectorControlTests.Run(directory, Check);
 await CleanInstall();
 await BolsaFamiliaImportTests.Run(directory, Check);
@@ -34,6 +40,7 @@ await VaccineBatchRegistration();
 await VaccineManual2026Tests.Run(directory, Check);
 await LegacyAndRuntime();
 await ImportIntegration();
+await RemovedMapModuleTests.Run(Check);
 Console.WriteLine($"{checks} migration and relational integration checks passed.");
 
 void Check(bool pass,string description)
@@ -371,6 +378,7 @@ async Task ImportIntegration()
 {
     var c=new SQLiteAsyncConnection(Path.Combine(directory,"imports.db"));
     var db=new DatabaseService(c);await db.InitializeAsync();
+    await c.InsertAsync(new User { Id = 1, Username = "synthetic-profile-1" });
     var context=new CurrentUserContext();context.SetCurrentUser(1);
     var patients=new PatientService(new SQLitePatientRepository(db,context));
     var houses=new HouseService(new SQLiteHouseRepository(db,context));

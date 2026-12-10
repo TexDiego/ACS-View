@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:ACS_View.ViewModels"
+             xmlns:entity="clr-namespace:ACS_View.Domain.Entities"
+             x:Class="ACS_View.Views.ExternalVisitPage" x:DataType="vm:ExternalVisitViewModel"
+             Style="{StaticResource PageBackground}" Title="Registrar visita externa">
+    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8" Padding="{StaticResource PagePadding}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <SearchBar Placeholder="Pesquisar nome ou CNS" Text="{Binding Search}" />
+            <Button Grid.Column="1" Text="Novo cadastro" Command="{Binding NewCommand}" />
+        </Grid>
+        <CollectionView Grid.Row="1" ItemsSource="{Binding Results}" SelectedItem="{Binding Selected}" SelectionMode="Single"
+                        EmptyView="Pesquise o paciente ou crie um cadastro fora de área.">
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="entity:Patient">
+                    <VerticalStackLayout Padding="8" Spacing="4">
+                        <Label Text="{Binding Name}" FontAttributes="Bold" />
+                        <Label Text="{Binding BirthDate, StringFormat='{0:dd/MM/yyyy}'}" />
+                    </VerticalStackLayout>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+        </CollectionView>
+        <VerticalStackLayout Grid.Row="2" Spacing="6">
+            <Label Text="{Binding Message}" />
+            <ActivityIndicator IsVisible="{Binding Busy}" IsRunning="{Binding Busy}" />
+            <VerticalStackLayout IsVisible="{Binding HasSelected}" Spacing="6">
+                <Label Text="{Binding Selected.Name}" FontAttributes="Bold" />
+                <Button Text="Editar dados e saúde" Command="{Binding EditCommand}" />
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                    <DatePicker Date="{Binding Date}" MinimumDate="{Binding EarliestDate}" MaximumDate="{Binding Today}" />
+                    <Picker Grid.Column="1" Title="Desfecho" ItemsSource="{Binding Outcomes}" SelectedItem="{Binding Outcome}" />
+                </Grid>
+                <Editor Placeholder="Observações da visita" Text="{Binding Notes}" MaxLength="4000" />
+                <Button Text="Registrar visita" Command="{Binding RegisterCommand}" />
+            </VerticalStackLayout>
+        </VerticalStackLayout>
+        <ScrollView Grid.RowSpan="3" IsVisible="{Binding Creating}" BackgroundColor="{AppThemeBinding Light=White, Dark=#202020}">
+            <VerticalStackLayout Padding="16" Spacing="8">
+                <Label Text="Cadastro fora de área" FontAttributes="Bold" />
+                <Label Text="{Binding Message}" />
+                <Entry Placeholder="Nome completo" Text="{Binding Draft.Name}" MaxLength="200" />
+                <Entry Placeholder="CNS" Text="{Binding Draft.SusNumber}" Keyboard="Numeric" MaxLength="24" />
+                <Label Text="Data de nascimento" />
+                <DatePicker Date="{Binding DraftBirth}" MaximumDate="{Binding Today}" />
+                <Picker Title="Sexo" ItemsSource="{Binding SexOptions}" SelectedItem="{Binding Draft.Sexo}" />
+                <Entry Placeholder="Endereço informado" Text="{Binding Draft.SupplementalAddress}" MaxLength="400" />
+                <Button Text="Criar cadastro" Command="{Binding CreateCommand}" />
+                <Button Text="Voltar à pesquisa" Command="{Binding CancelCreationCommand}" />
+            </VerticalStackLayout>
+        </ScrollView>
+    </Grid>
+</ContentPage>

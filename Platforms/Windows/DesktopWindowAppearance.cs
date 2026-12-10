@@ -3,6 +3,7 @@ using Microsoft.Maui.Platform;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using WinUISolidColorBrush = Microsoft.UI.Xaml.Media.SolidColorBrush;
 
 namespace ACS_View.Platforms.Windows;
 
@@ -93,6 +94,17 @@ internal static class DesktopWindowAppearance
             title.Text = title.Text.Replace('\r', ' ').Replace('\n', ' ');
             title.Margin = new Microsoft.UI.Xaml.Thickness(20, 0, 12, 0);
         }
+        // The native overflow glyph gets its own foreground from the WinUI template.
+        if (Descendants(bar).OfType<Microsoft.UI.Xaml.Controls.Button>()
+                .FirstOrDefault(button => button.Name == "MoreButton")?.Content is FontIcon overflowIcon &&
+            Microsoft.Maui.Controls.Application.Current?.Resources.TryGetValue("OnPrimary", out var resource) == true &&
+            resource is Color onPrimary)
+        {
+            var foreground = onPrimary.ToWindowsColor();
+            if (overflowIcon.Foreground is not WinUISolidColorBrush brush || brush.Color != foreground)
+                overflowIcon.Foreground = new WinUISolidColorBrush(foreground);
+        }
+
         foreach (var button in bar.PrimaryCommands.OfType<AppBarButton>())
         {
             button.MinWidth = 48;

@@ -75,4 +75,5 @@
     <Compile Include="../../Application/Interfaces/IDialogService.cs" />
     <Compile Include="../../Application/State/TabReselectionCoordinator.cs" />
   </ItemGroup>
+  <ItemGroup><Compile Include="../../UseCases/Services/VisitMonthlyAggregation.cs" /></ItemGroup>
 </Project>

@@ -39,6 +39,8 @@ internal sealed class BolsaFamiliaImportService(IDatabaseService database, ICurr
             var matches = new Dictionary<int, (Patient Patient, string Family, string Nis)>();
             var cnsOnlyIds = new HashSet<int>();
             var protectedIds = new HashSet<int>();
+            var duplicateConflictIds = new HashSet<int>();
+            var identifiedRows = new Dictionary<int, List<Row>>();
             var issues = new List<string>();
             foreach (var row in rows)
             {
@@ -66,25 +68,47 @@ internal sealed class BolsaFamiliaImportService(IDatabaseService database, ICurr
                     continue;
                 }
                 var patient = selected[0];
+                if (!identifiedRows.TryGetValue(patient.Id, out var patientRows))
+                    identifiedRows[patient.Id] = patientRows = [];
+                patientRows.Add(row);
                 if (candidates.Count == 0) cnsOnlyIds.Add(patient.Id);
-                if (matches.TryGetValue(patient.Id, out var previous) && previous.Family != row.Family)
-                    throw new InvalidDataException($"Linha {row.Line}: o mesmo paciente aparece em famílias diferentes. Corrija a planilha antes de importar.");
+                if (duplicateConflictIds.Contains(patient.Id)) continue;
                 var nis = NisNumberRules.Normalize(row.Nis);
                 if (nis.Length > 0 && !NisNumberRules.IsValid(nis))
                 {
                     issues.Add($"Linha {row.Line}: NIS inválido; mantido o NIS anterior do paciente.");
                     nis = "";
                 }
-                if (matches.TryGetValue(patient.Id, out previous))
+                if (matches.TryGetValue(patient.Id, out var previous))
                 {
-                    if (nis.Length > 0 && previous.Nis.Length > 0 && nis != previous.Nis)
-                        throw new InvalidDataException($"Linha {row.Line}: o mesmo paciente aparece com NIS diferentes. Corrija a planilha antes de importar.");
+                    if (previous.Family != row.Family || (nis.Length > 0 && previous.Nis.Length > 0 && nis != previous.Nis))
+                    {
+                        // Official exports cannot necessarily be corrected at the source.
+                        // Quarantine every occurrence of this patient, including later rows,
+                        // while allowing unrelated beneficiaries to be imported normally.
+                        duplicateConflictIds.Add(patient.Id);
+                        protectedIds.Add(patient.Id);
+                        continue;
+                    }
                     if (nis.Length == 0) nis = previous.Nis;
                 }
                 matches[patient.Id] = (patient, row.Family, nis);
             }
             // An ambiguous row takes precedence over another row that selected the same candidate.
             foreach (var id in protectedIds) matches.Remove(id);
+            var duplicateWarnings = duplicateConflictIds.OrderBy(id => identifiedRows[id][0].Line).Select(id =>
+            {
+                var duplicates = identifiedRows[id];
+                var patient = patients.First(p => p.Id == id);
+                var lines = string.Join(", ", duplicates.Select(r => r.Line));
+                var nisValues = string.Join(", ", duplicates.Select(r => NisNumberRules.Normalize(r.Nis))
+                    .Where(n => n.Length > 0).Distinct());
+                var families = string.Join(", ", duplicates.Select(r => r.Family).Distinct());
+                return $"Linhas {lines}: duplicata conflitante de {patient.Name} (cadastro #{id}). NIS: {nisValues}. Famílias no mapa: {families}. Todas as ocorrências ignoradas; benefício, NIS e responsável anteriores preservados, sem impedir os demais beneficiários.";
+            }).ToList();
+            result.DuplicateConflictCount = duplicateConflictIds.Count;
+            result.IgnoredDuplicateRowCount = duplicateConflictIds.Sum(id => identifiedRows[id].Count);
+            result.DuplicateWarnings = duplicateWarnings.AsReadOnly();
             result.MatchedCount = matches.Count;
             result.CnsOnlyMatchedCount = matches.Keys.Count(cnsOnlyIds.Contains);
             result.Benefits.AddRange(existing.Where(b => protectedIds.Contains(b.PatientId)));
@@ -102,7 +126,7 @@ internal sealed class BolsaFamiliaImportService(IDatabaseService database, ICurr
                 }
             }
             result.RemovedCount = existing.Count(b => result.Benefits.All(n => n.PatientId != b.PatientId));
-            result.Issues = issues.AsReadOnly();
+            result.Issues = duplicateWarnings.Concat(issues).ToList().AsReadOnly();
         });
         return result;
     }
@@ -150,10 +174,11 @@ internal sealed class BolsaFamiliaImportService(IDatabaseService database, ICurr
             }
             entries.Insert(0, new() { EntityType = "Bolsa Família", Status = "Concluído", Reason = preview.Summary });
             c.Insert(new ImportHistory { UserId = preview.UserId, FileName = fileName,
-                StartedAt = DateTime.Now.ToString("O"), FinishedAt = DateTime.Now.ToString("O"), Status = "Concluído",
+                StartedAt = DateTime.Now.ToString("O"), FinishedAt = DateTime.Now.ToString("O"),
+                Status = preview.DuplicateConflictCount > 0 ? "Concluído com pendências" : "Concluído",
                 ReportJson = JsonSerializer.Serialize(new PatientImportResultDto {
                     ImportedCount = preview.AddedCount, UpdatedCount = preview.UpdatedCount,
-                    IgnoredCount = preview.UnmatchedCount + preview.AmbiguousCount, Entries = entries }) });
+                    IgnoredCount = preview.UnmatchedCount + preview.AmbiguousCount + preview.IgnoredDuplicateRowCount, Entries = entries }) });
             EnsureUser(preview.UserId);
             cancellationToken.ThrowIfCancellationRequested();
         });

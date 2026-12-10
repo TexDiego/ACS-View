@@ -202,6 +202,8 @@ public partial class AppShell : Shell
         routesRegistered = true;
 
         Routing.RegisterRoute("registration", new ServiceProviderRouteFactory<RegistrationPage>(_serviceProvider));
+        Routing.RegisterRoute("monthlyconsolidation", new ServiceProviderRouteFactory<MonthlyConsolidationPage>(_serviceProvider));
+        Routing.RegisterRoute("statistics", new ServiceProviderRouteFactory<StatisticsPage>(_serviceProvider));
         Routing.RegisterRoute("backup", new ServiceProviderRouteFactory<BackupPage>(_serviceProvider));
         Routing.RegisterRoute("forgotpassword", new ServiceProviderRouteFactory<ForgotPassword>(_serviceProvider));
         Routing.RegisterRoute("accountsecurity", new ServiceProviderRouteFactory<AccountSecurityPage>(_serviceProvider));
@@ -214,6 +216,8 @@ public partial class AppShell : Shell
         Routing.RegisterRoute("vaccines", new ServiceProviderRouteFactory<VaccinesPage>(_serviceProvider));
         Routing.RegisterRoute(nameof(VaccineCalendarPage), typeof(VaccineCalendarPage));
         Routing.RegisterRoute("visitrecords", new ServiceProviderRouteFactory<VisitRecordsPage>(_serviceProvider));
+        Routing.RegisterRoute("visitimport", new ServiceProviderRouteFactory<VisitImportPage>(_serviceProvider));
+        Routing.RegisterRoute("externalvisit", new ServiceProviderRouteFactory<ExternalVisitPage>(_serviceProvider));
         Routing.RegisterRoute("visitsuggestions", new ServiceProviderRouteFactory<VisitSuggestionsPage>(_serviceProvider));
         Routing.RegisterRoute("importdata", new ServiceProviderRouteFactory<ImportDataPage>(_serviceProvider));
         Routing.RegisterRoute("datacleanup", new ServiceProviderRouteFactory<DataCleanupPage>(_serviceProvider));

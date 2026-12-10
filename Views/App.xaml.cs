@@ -40,7 +40,8 @@ namespace ACS_View.Views
 #endif
             // Backgrounding and minimizing preserve the authenticated Shell and
             // unfinished inputs. A new window/process follows the startup login flow.
-            window.Resumed += (_, _) => _ = ReconcileRemindersAsync();
+            window.Resumed += (_, _) => { _ = ReconcileRemindersAsync(); _ = ServiceProvider.GetRequiredService<ACS_View.UseCases.Services.MonthlySnapshotCoordinator>().CheckpointAsync(); };
+            ServiceProvider.GetRequiredService<ACS_View.UseCases.Services.MonthlySnapshotCoordinator>().Start();
             _ = PrepareStartupLoginAsync(window);
 
             return window;
@@ -52,7 +53,31 @@ namespace ACS_View.Views
         {
             await appStartupService.InitializeAsync();
             await ReconcileRemindersAsync();
+            var snapshots=ServiceProvider.GetRequiredService<IMonthlySnapshotService>();
+            ACS_View.Application.DTOs.MonthlyClosingResult closing;
+            try { closing=await snapshots.CheckpointAsync(authenticatedLogin:true); }
+            catch {
+                await ResetShellAsync("//overallview");
+                await Shell.Current.DisplayAlertAsync("Consolidado pendente","Não foi possível atualizar o consolidado. Os dados anteriores foram preservados. Confira a data do dispositivo e tente novamente no próximo login.","OK");
+                return;
+            }
             await ResetShellAsync("//overallview");
+            if(closing.PendingNotifications.Count>0) {
+                var latest=closing.PendingNotifications[0];
+                var title=new DateTime(latest.Year,latest.Month,1).ToString("MMMM 'de' yyyy",System.Globalization.CultureInfo.GetCultureInfo("pt-BR"));
+                var popup=new MonthlyConsolidationPopup($"O consolidado referente a {title} está disponível. "+(closing.PendingNotifications.Count>1?$"{closing.PendingNotifications.Count} competências foram encerradas. ":"")+"Os dados são parciais: a população corresponde à última captura disponível; algumas competências podem conter apenas visitas. Consulte os detalhes no histórico.");
+                Task shown=Task.CompletedTask;
+                popup.Opened+=(_,_)=>shown=MarkShownAsync();
+                async Task MarkShownAsync() {
+                    foreach(var item in closing.PendingNotifications) await snapshots.MarkNotificationShownAsync(item.Id);
+                }
+                var result=await ServiceProvider.GetRequiredService<IPopupService>().ShowAsync<bool>(popup);
+                try { await shown; } catch { System.Diagnostics.Debug.WriteLine("Aviso mensal permanece pendente de confirmação."); }
+                if(result.Result) {
+                    await Shell.Current.GoToAsync("//profile");
+                    await Shell.Current.GoToAsync($"monthlyconsolidation?month={latest.Year:D4}-{latest.Month:D2}");
+                }
+            }
         }
 
         public Task ResetToLoginShellAsync()

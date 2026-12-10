@@ -403,6 +403,46 @@ Check(automaticLink.IgnoredCount == 1 && automaticLink.MergedCount == 0 && store
     "Vínculo inferido com dados já existentes é auditado separadamente e não transforma linha sem novidades em mesclada");
 Console.WriteLine("Normalized patient comparison checks passed.");
 
+// Reconciliation consumes identity evidence, never family-link audit events.
+Check(first.IdentifiedPatientIds.Count == 1 && first.PatientRowsReadCompletely && first.DataRowCount == 2,
+    "Evidência deduplica identidade composta e confirma leitura integral");
+Check(conflict.IdentifiedPatientIds.Contains(child.Id), "Dados parcialmente inválidos preservam evidência de presença");
+Check(alternateSus.IdentifiedPatientIds.SetEquals([child.Id]), "CNS adicional e linha ignorada confirmam presença");
+Check(ambiguous.AmbiguousPatientIds.SetEquals([90, 91]) && ambiguous.IdentifiedPatientIds.Count == 0,
+    "Identidade ambígua registra todos os candidatos sem confirmar presença");
+Check(mixedPatients.AmbiguousPatientIds.SetEquals([child.Id, parent.Id]), "Conflito entre CNS preserva candidatos");
+Check(automaticLink.IdentifiedPatientIds.SetEquals([600]), "Ajuste familiar não confirma presença da mãe ausente");
+using (var book = Workbook([["nome", "cns", "diabetes"], ["Parcial Atualizado", "951", "sim"]]))
+{
+    var report = await partialImporter.ImportAsync(book, new());
+    var id = patients.Single(p => p.HasSusNumber("951")).Id;
+    Check(report.IdentifiedPatientIds.Contains(id) && report.PatientIdsWithUpdateFailures.Contains(id) && report.PatientRowsReadCompletely,
+        "Falha posterior de atualização mantém presença e pendência separadas");
+}
+var writeFailure = Proxy.For<IPatientService>((method, _) => method switch
+{
+    "GetAllPatients" => Task.FromResult<List<Patient>?>([new() { Id = 700, Name = "Anterior", SusNumber = "700" }]),
+    "UpdatePatient" => Task.FromException(new InvalidOperationException("Falha sintética de gravação")),
+    _ => throw new Exception(method)
+});
+var beforeWriteImporter = new PatientImportService(writeFailure, cep, conditionRepo, benefits, new SpreadsheetReader(),
+    new PatientFamilyLinkResolver(writeFailure, houseService, family), journal, pregnancy);
+using (var book = Workbook([["nome", "cns"], ["Alterado", "700"]]))
+{
+    var report = await beforeWriteImporter.ImportAsync(book, new() { EnableAutomaticFamilyLinking = false });
+    Check(report.IdentifiedPatientIds.SetEquals([700]) && report.PatientIdsWithUpdateFailures.SetEquals([700]) && !report.Entries.Any(e => e.RecordId == 700),
+        "Presença antes da persistência independe de auditoria final");
+}
+var conflictingIdentity = await Import([["nome", "cns", "nome da mae", "data nascimento"],
+    ["Duplicado", "111", "Outra Mãe", "01/01/1980"]]);
+Check(conflictingIdentity.AmbiguousPatientIds.SetEquals([child.Id, 90, 91]) && conflictingIdentity.IdentifiedPatientIds.Count == 0,
+    "Conflito entre CNS e identidade composta não confirma nenhum candidato");
+var insufficientReport = await Import([["nome"], ["Sem identidade"]]);
+Check(insufficientReport.InsufficientIdentityRowCount == 1, "Linha sem CNS nem identidade composta invalida confirmação de ausências");
+var emptyReport = await Import([["nome", "cns"]]);
+Check(emptyReport.DataRowCount == 0, "Cabeçalho sem pacientes não fornece evidência completa");
+await PatientReconciliationTests.RunAsync();
+
 await FamilyResponsibleImportTests.RunAsync();
 
 static MemoryStream Workbook(string[][] rows)

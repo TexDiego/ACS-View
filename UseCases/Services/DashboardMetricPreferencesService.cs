@@ -32,6 +32,7 @@ internal sealed class DashboardMetricPreferencesService(ICurrentUserContext curr
     public Task SaveAsync(DashboardMetricPreferencesDto preferences)
     {
         Preferences.Set(GetPreferenceKey(), JsonSerializer.Serialize(preferences, JsonOptions));
+        ACS_View.Domain.ValueObjects.DataChangeTracker.MarkPatientsChanged();
         return Task.CompletedTask;
     }
 

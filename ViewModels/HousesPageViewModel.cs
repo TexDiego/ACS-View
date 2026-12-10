@@ -18,6 +18,7 @@ namespace ACS_View.ViewModels
         private bool _hasMoreHouses = true;
         private int _loadedHousesCount;
         private int _loadVersion;
+        private readonly SemaphoreSlim _listUpdateGate = new(1);
         private int _loadedHousesVersion = -1;
         private string _lastLoadedSearch = string.Empty;
         private string _filterKey = DashboardFilterKeys.All;
@@ -107,6 +108,7 @@ namespace ACS_View.ViewModels
 
             try
             {
+                var dataVersion = DataChangeTracker.HousesVersion;
                 var result = await _houseService.GetHouseListAsync(normalizedSearch, 0, PageSize, filterKey, numberFilter);
                 if (loadVersion != _loadVersion)
                 {
@@ -118,6 +120,12 @@ namespace ACS_View.ViewModels
                 RunOnMainThread(() =>
                 {
                     if (loadVersion != _loadVersion) return;
+                    if (dataVersion != DataChangeTracker.HousesVersion)
+                    {
+                        _ = RefreshHousesAsync(search);
+                        return;
+                    }
+
                     Houses = firstPage;
                     TotalHouses = result.TotalCount;
                     _loadedHousesCount = Houses.Count;
@@ -147,15 +155,17 @@ namespace ACS_View.ViewModels
                 return;
             }
 
-            IsLoadingMore = true;
             var loadVersion = _loadVersion;
-
+            await _listUpdateGate.WaitAsync();
             try
             {
+                if (loadVersion != _loadVersion || IsLoading || !_hasMoreHouses) return;
+
+                IsLoadingMore = true;
                 var result = await _houseService.GetHouseListAsync(SearchText, _loadedHousesCount, PageSize, _filterKey, _numberFilter);
                 if (loadVersion != _loadVersion) return;
 
-                RunOnMainThread(() =>
+                await MainThread.InvokeOnMainThreadAsync(() =>
                 {
                     if (loadVersion != _loadVersion) return;
                     foreach (var house in result.Items)
@@ -171,11 +181,13 @@ namespace ACS_View.ViewModels
             finally
             {
                 if (loadVersion == _loadVersion) IsLoadingMore = false;
+                _listUpdateGate.Release();
             }
         }
 
         private async Task DeleteHouseAsync(int id)
         {
+            var sessionVersion = DataChangeTracker.SessionVersion;
             try
             {
                 var confirm = await DisplayConfirmationAsync(
@@ -189,21 +201,43 @@ namespace ACS_View.ViewModels
                     return;
                 }
 
-                var people = await _patientService.GetPatientsByHouseId(id);
-
-                if (people != null)
+                await _listUpdateGate.WaitAsync();
+                try
                 {
-                    foreach (var person in people)
-                    {
-                        person.HouseId = -1;
-                        person.FamilyId = -1;
-                        person.FamilyResponsibleSus = null;
-                        await _patientService.UpdatePatient(person);
-                    }
-                }
+                    if (sessionVersion != DataChangeTracker.SessionVersion) return;
 
-                await _houseService.DeleteHouseAsync(id);
-                await RefreshHousesAsync(SearchText);
+                    var people = await _patientService.GetPatientsByHouseId(id);
+
+                    if (people != null)
+                    {
+                        foreach (var person in people)
+                        {
+                            person.HouseId = -1;
+                            person.FamilyId = -1;
+                            person.FamilyResponsibleSus = null;
+                            await _patientService.UpdatePatient(person);
+                        }
+                    }
+
+                    var dataVersion = DataChangeTracker.HousesVersion;
+                    await _houseService.DeleteHouseAsync(id);
+                    if (sessionVersion != DataChangeTracker.SessionVersion) return;
+
+                    var item = Houses.FirstOrDefault(record => record.CasaId == id);
+                    if (item is null) return;
+
+                    TotalHouses--;
+                    _loadedHousesCount = Houses.Count - 1;
+                    _hasMoreHouses = _loadedHousesCount < TotalHouses;
+                    if (_loadedHousesVersion == dataVersion && DataChangeTracker.HousesVersion == dataVersion + 1)
+                        _loadedHousesVersion = DataChangeTracker.HousesVersion;
+
+                    Houses.Remove(item);
+                }
+                finally
+                {
+                    _listUpdateGate.Release();
+                }
             }
             catch (Exception ex)
             {

@@ -8,5 +8,6 @@ public enum CareNotificationCategory
     Visit = 4,
     Registration = 5,
     HealthCondition = 6,
-    SocialVulnerability = 7
+    SocialVulnerability = 7,
+    Note = 8
 }

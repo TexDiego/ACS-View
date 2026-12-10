@@ -57,6 +57,56 @@ internal sealed class SpreadsheetReader : ISpreadsheetReader
         return rows;
     }
 
+    internal static (List<List<string>> Rows, bool Uses1904DateSystem) ReadBoundedXlsxRows(Stream input, CancellationToken ct)
+    {
+        using var buffer = new MemoryStream();
+        var bytes = new byte[64 * 1024];
+        int size;
+        while ((size = input.Read(bytes, 0, bytes.Length)) > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (buffer.Length + size > 16 * 1024 * 1024)
+                throw new InvalidDataException("A planilha excede 16 MB.");
+            buffer.Write(bytes, 0, size);
+        }
+        buffer.Position = 0;
+        bool uses1904DateSystem;
+        using (var archive = new ZipArchive(buffer, ZipArchiveMode.Read, leaveOpen: true))
+        {
+            var workbookEntry = archive.GetEntry("xl/workbook.xml");
+            if (workbookEntry == null || archive.Entries.Count > 1024 ||
+                archive.Entries.Sum(entry => entry.Length) > 64 * 1024 * 1024)
+                throw new InvalidDataException("Arquivo XLSX inválido ou grande demais.");
+            using var workbookStream = workbookEntry.Open();
+            var workbook = XDocument.Load(workbookStream);
+            uses1904DateSystem = workbook.Root?.Element(SpreadsheetNamespace + "workbookPr")?.Attribute("date1904")?.Value is "1" or "true";
+        }
+        buffer.Position = 0;
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        using var reader = ExcelReaderFactory.CreateOpenXmlReader(buffer);
+        var rows = new List<List<string>>();
+        if (reader.FieldCount > 128 || reader.RowCount > 50_000)
+            throw new InvalidDataException("A primeira aba excede 50.000 linhas ou 128 colunas.");
+        while (reader.Read())
+        {
+            ct.ThrowIfCancellationRequested();
+            var cells = new List<string>(reader.FieldCount);
+            for (var column = 0; column < reader.FieldCount; column++)
+            {
+                cells.Add(reader.GetValue(column) switch
+                {
+                    DateTime date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    double number => number.ToString("R", CultureInfo.InvariantCulture),
+                    IFormattable value => value.ToString(null, CultureInfo.InvariantCulture) ?? "",
+                    string value => value,
+                    _ => ""
+                });
+            }
+            rows.Add(cells);
+        }
+        return (rows, uses1904DateSystem);
+    }
+
     private static List<List<string>> ReadOpenXmlRows(Stream fileStream)
     {
         using var archive = new ZipArchive(fileStream, ZipArchiveMode.Read, leaveOpen: true);

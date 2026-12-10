@@ -1,4 +1,5 @@
-﻿using SQLite;
+using SQLite;
+using ACS_View.Domain.Enums;
 
 namespace ACS_View.Domain.Entities
 {
@@ -10,6 +11,9 @@ namespace ACS_View.Domain.Entities
         public int PatientId { get; set; }
         public int HouseId { get; set; }
         public int FamilyId { get; set; }
+        public string? Source { get; set; }
+        public PatientTerritoryStatus? TerritoryAtVisit { get; set; }
+        public int? ImportHistoryId { get; set; }
         public int? BatchId { get; set; }
         public DateTime Date { get; set; }
         public DateTime VisitDate { get; set; }

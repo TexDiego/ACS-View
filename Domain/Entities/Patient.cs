@@ -1,4 +1,5 @@
 using SQLite;
+using ACS_View.Domain.Enums;
 using ACS_View.Domain.ValueObjects;
 
 namespace ACS_View.Domain.Entities
@@ -8,6 +9,12 @@ namespace ACS_View.Domain.Entities
         [PrimaryKey, AutoIncrement]
         public int Id { get; set; }
         public int UserId { get; set; }
+        public PatientTerritoryStatus TerritoryStatus { get; set; }
+
+        [Ignore, System.Text.Json.Serialization.JsonIgnore]
+        public bool IsNonTerritorial => TerritoryStatus != PatientTerritoryStatus.InArea;
+        public string? SupplementalAddress { get; set; }
+        public bool HealthInformationUnknown { get; set; }
         public int RowRevision { get; set; }
         public int FamilyId { get; set; } = -1;
         public int HouseId { get; set; } = -1;

@@ -2,6 +2,7 @@ using ACS_View.Application.DTOs;
 using ACS_View.Application.Interfaces;
 using ACS_View.Domain.ValueObjects;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Windows.Input;
@@ -20,6 +21,12 @@ public partial class AllVisitsViewModel : BaseViewModel
     public ICommand OpenSuggestionsCommand => new Command(async () => await NavigateToAsync("visitsuggestions"));
     public ICommand GoToHouseCommand => new Command<int>(async id => await GoToHouse(id));
     public ICommand Refresh => new Command(async () => await LoadVisitsAsync(force: true));
+
+    [RelayCommand]
+    private Task ImportVisitsAsync() => NavigateToAsync("visitimport");
+
+    [RelayCommand]
+    private Task ExternalVisitAsync() => NavigateToAsync("externalvisit");
 
     public AllVisitsViewModel(IVisitsService visitsService)
     {

@@ -1,4 +1,4 @@
-﻿using ACS_View.Application.Interfaces;
+using ACS_View.Application.Interfaces;
 using ACS_View.Application.DTOs;
 using ACS_View.Domain.Enums;
 using ACS_View.Domain.ValueObjects;
@@ -14,6 +14,7 @@ namespace ACS_View.ViewModels;
 public partial class OverallViewModel : BaseViewModel
 {
     private readonly IDashboardMetricsService dash;
+    private readonly IDashboardMetricResolver metricResolver;
     private readonly IDashboardMetricPreferencesService metricPreferences;
     private readonly IPopupService popupService;
     private readonly ICareNotificationService careNotificationService;
@@ -51,13 +52,50 @@ public partial class OverallViewModel : BaseViewModel
     public ICommand OpenNotesPage => new Command(async () => await NavigateToAsync("notes"));
     public ICommand RestoreMetrics => new Command(async () => await RestoreRemovedRootMetricAsync(HealthTabSelected ? HealthDashboard : MetricsDashboard, GetRemovedRootMetrics()));
     public ICommand AddMetric => new Command(async () => await AddCombinedMetricAsync());
-    public ICommand OpenNotifications => new Command(async () => await popupService.ShowAsync(new CareNotificationsPopup(
-                                                                                                    careNotificationService,
-                                                                                                    patientService,
-                                                                                                    personsInfoPopupService)));
+    internal async Task OpenNotificationsAsync()
+    {
+        try
+        {
+            await RefreshNotificationsAsync();
+            var popupViewModel = new CareNotificationsPopupViewModel(
+                careNotificationService, patientService, personsInfoPopupService);
+            await popupViewModel.LoadAsync();
+            await popupService.ShowAsync(new CareNotificationsPopup(popupViewModel));
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Falha ao exibir as notificações: {ex}");
+            await DisplayAlertAsync("Notificações", "Não foi possível exibir as notificações. Tente novamente.");
+        }
+    }
+
+    private readonly SemaphoreSlim notificationRefresh = new(1);
+    private (DateTime Date, int Patients, int Session)? notificationsUpdatedFor;
+
+    internal async Task RefreshNotificationsAsync()
+    {
+        await notificationRefresh.WaitAsync();
+        try
+        {
+            var version = (DateTime.Today, DataChangeTracker.PatientsVersion, DataChangeTracker.SessionVersion);
+            if (notificationsUpdatedFor == version) return;
+
+            await careNotificationService.RefreshPregnancyNotificationsAsync();
+            notificationsUpdatedFor = version;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Falha ao atualizar as notificações: {ex}");
+        }
+        finally
+        {
+            notificationRefresh.Release();
+        }
+    }
 
     public OverallViewModel(
         IDashboardMetricsService _dash,
+        IDashboardMetricResolver metricResolver,
         IDashboardMetricPreferencesService metricPreferencesService,
         IPopupService popupService,
         ICareNotificationService careNotificationService,
@@ -65,6 +103,7 @@ public partial class OverallViewModel : BaseViewModel
         IPersonsInfoPopupService personsInfoPopupService)
     {
         dash = _dash;
+        this.metricResolver = metricResolver;
         metricPreferences = metricPreferencesService;
         this.popupService = popupService;
         this.careNotificationService = careNotificationService;
@@ -100,135 +139,12 @@ public partial class OverallViewModel : BaseViewModel
                 var preferences = await metricPreferences.GetAsync();
                 ApplyMetricPreferencesToState(preferences);
 
-                var metrics = await dash.GetMetricsAsync();
-
-                MetricsDashboard.Add(new Dashboard()
-                {
-                    Name = "Pacientes",
-                    FilterKey = DashboardFilterKeys.All,
-                    Total = metrics.TotalPacientes
-                });
-                MetricsDashboard.Add(new Dashboard()
-                {
-                    Name = "Residências",
-                    FilterKey = DashboardFilterKeys.Residences,
-                    Total = metrics.TotalResidencias
-                });
-                MetricsDashboard.Add(new Dashboard()
-                {
-                    Name = "Famílias",
-                    FilterKey = DashboardFilterKeys.Families,
-                    Total = metrics.TotalFamilias
-                });
-                MetricsDashboard.Add(new Dashboard()
-                {
-                    Name = "Residências vazias",
-                    FilterKey = DashboardFilterKeys.EmptyResidences,
-                    Total = metrics.TotalResidenciasVazias
-                });
-                MetricsDashboard.Add(new Dashboard()
-                {
-                    Name = "Pacientes Sem Residência",
-                    FilterKey = DashboardFilterKeys.NoHouse,
-                    Total = metrics.TotalSemResidencia
-                });
-                MetricsDashboard.Add(new Dashboard()
-                {
-                    Name = "Pacientes com residência sem família",
-                    FilterKey = DashboardFilterKeys.HouseWithoutFamily,
-                    Total = await dash.CountPatientsByFilterAsync(DashboardFilterKeys.HouseWithoutFamily)
-                });
-                MetricsDashboard.Add(new Dashboard()
-                {
-                    Name = "Bolsa Família",
-                    FilterKey = DashboardFilterKeys.BolsaFamilia,
-                    Total = metrics.TotalBolsaFamilia
-                });
-                MetricsDashboard.Add(new Dashboard()
-                {
-                    Name = "Idosos",
-                    FilterKey = DashboardFilterKeys.Elderly,
-                    Total = metrics.TotalIdosos
-                });
-                MetricsDashboard.Add(new Dashboard()
-                {
-                    Name = "Crianças menores de 6",
-                    FilterKey = DashboardFilterKeys.ChildrenUnder6,
-                    Total = metrics.TotalCriancasMenoresDe6
-                });
-                MetricsDashboard.Add(new Dashboard()
-                {
-                    Name = "Mulheres 25 a 64",
-                    FilterKey = DashboardFilterKeys.Women25To64,
-                    Summary = BuildModifierSummary(new MetricModifierSelection(nameof(Sexo.Feminino), 25, 64), "Resumo geral"),
-                    Total = metrics.TotalMulheres25a64
-                });
-                MetricsDashboard.Add(new Dashboard()
-                {
-                    Name = "Inativos",
-                    FilterKey = DashboardFilterKeys.Inactive,
-                    Summary = "Cadastros fora das estatisticas",
-                    Total = metrics.TotalInativos
-                });
-
-                HealthDashboard.Add(new Dashboard()
-                {
-                    Name = "Gestantes cadastradas",
-                    FilterKey = DashboardFilterKeys.Pregnant,
-                    Summary = "Gestação e puerpério",
-                    Total = metrics.TotalGestantesCadastradas
-                });
-
-                HealthDashboard.Add(new Dashboard()
-                {
-                    Name = "Puérperas ativas",
-                    FilterKey = DashboardFilterKeys.ActivePuerperal,
-                    Summary = "Gestação e puerpério",
-                    Total = await dash.CountPatientsByFilterAsync(DashboardFilterKeys.ActivePuerperal)
-                });
-
-                HealthDashboard.Add(new Dashboard()
-                {
-                    Name = "Crianças com vacinação atrasada",
-                    FilterKey = DashboardFilterKeys.ChildrenOverdueVaccines,
-                    Summary = "Vacinação",
-                    Total = metrics.TotalCriancasVacinacaoAtrasada
-                });
-
-                foreach (var optionalMetric in await BuildOptionalPregnancyMetricsAsync())
-                {
-                    HealthDashboard.Add(optionalMetric);
-                }
-
-                foreach (var condition in await dash.GetConditionsAsync())
-                {
-                    HealthDashboard.Add(new Dashboard()
-                    {
-                        Name = condition.Description,
-                        FilterKey = $"{DashboardFilterKeys.ConditionPrefix}{condition.Description}",
-                        Summary = "Condição monitorada",
-                        Total = condition.Quantity
-                    });
-                }
-
-                foreach (var CidMetrics in await dash.GetCidMetricsAsync())
-                {
-                    HealthDashboard.Add(new Dashboard()
-                    {
-                        Name = $"{CidMetrics.Cid} - {CidMetrics.Description}",
-                        Cid = CidMetrics.Cid,
-                        FilterKey = $"{DashboardFilterKeys.CidPrefix}{CidMetrics.Cid}",
-                        Summary = "Condição monitorada",
-                        Total = CidMetrics.Quantity
-                    });
-                }
-
+                var resolved = await metricResolver.ResolveAsync(preferences);
+                foreach (var metric in resolved.General) MetricsDashboard.Add(metric);
+                foreach (var metric in resolved.Health) HealthDashboard.Add(metric);
+                removedGeneralRootMetrics.Clear(); removedGeneralRootMetrics.AddRange(resolved.RemovedGeneral);
+                removedHealthRootMetrics.Clear(); removedHealthRootMetrics.AddRange(resolved.RemovedHealth);
                 ApplyDefaultHiddenHealthMetrics(preferences);
-                ApplyRemovedRootMetrics(MetricsDashboard, removedGeneralRootFilterKeys, removedGeneralRootMetrics);
-                ApplyRemovedRootMetrics(HealthDashboard, removedHealthRootFilterKeys, removedHealthRootMetrics);
-                await RestoreCombinedMetricsAsync();
-                ApplyDashboardOrder(MetricsDashboard, preferences.GeneralOrder);
-                ApplyDashboardOrder(HealthDashboard, preferences.HealthOrder);
                 _loadedMetricsVersion = DataChangeTracker.MetricsVersion;
                 _loadedSessionVersion = DataChangeTracker.SessionVersion;
                 hasLoadedMetricPreferences = true;
@@ -364,23 +280,6 @@ public partial class OverallViewModel : BaseViewModel
         {
             SwitchMetricsView("0");
         }
-    }
-
-    private async Task<List<Dashboard>> BuildOptionalPregnancyMetricsAsync()
-    {
-        var metrics = new List<Dashboard>();
-        foreach (var option in OptionalPregnancyMetricNames)
-        {
-            metrics.Add(new Dashboard
-            {
-                Name = option.Value,
-                FilterKey = option.Key,
-                Summary = "Gestação e puerpério",
-                Total = await dash.CountPatientsByFilterAsync(option.Key)
-            });
-        }
-
-        return metrics;
     }
 
     private void ApplyDefaultHiddenHealthMetrics(DashboardMetricPreferencesDto preferences)
@@ -707,24 +606,6 @@ public partial class OverallViewModel : BaseViewModel
             combination.IsHealth == isHealthMetric &&
             string.Equals(GetCombinationFilterKey(combination), combinationFilterKey, StringComparison.OrdinalIgnoreCase));
     }
-    private static void ApplyRemovedRootMetrics(
-        ObservableCollection<Dashboard> dashboard,
-        HashSet<string> removedRootFilterKeys,
-        List<Dashboard> removedRootMetrics)
-    {
-        removedRootMetrics.Clear();
-
-        foreach (var metric in dashboard
-                     .Where(metric =>
-                         !metric.IsCombination &&
-                         removedRootFilterKeys.Contains(metric.FilterKey))
-                     .ToList())
-        {
-            dashboard.Remove(metric);
-            removedRootMetrics.Add(metric);
-        }
-    }
-
     private List<Dashboard> GetRemovedRootMetrics()
     {
         return HealthTabSelected ? removedHealthRootMetrics : removedGeneralRootMetrics;
@@ -733,58 +614,6 @@ public partial class OverallViewModel : BaseViewModel
     private HashSet<string> GetRemovedRootFilterKeys()
     {
         return HealthTabSelected ? removedHealthRootFilterKeys : removedGeneralRootFilterKeys;
-    }
-
-    private async Task RestoreCombinedMetricsAsync()
-    {
-        foreach (var combination in metricCombinations)
-        {
-            var targetDashboard = combination.IsHealth ? HealthDashboard : MetricsDashboard;
-            var rootMetrics = combination.IsHealth
-                ? HealthDashboard.Concat(MetricsDashboard)
-                : MetricsDashboard;
-
-            var metrics = combination.FilterKeys
-                .Select(filterKey => rootMetrics.FirstOrDefault(metric =>
-                    !metric.IsCombination &&
-                    string.Equals(metric.FilterKey, filterKey, StringComparison.OrdinalIgnoreCase)))
-                .ToList();
-
-            if (metrics.Any(metric => metric is null))
-            {
-                continue;
-            }
-
-            var selectedMetrics = metrics.OfType<Dashboard>().ToList();
-            var filterKeys = selectedMetrics.Select(metric => metric.FilterKey).ToList();
-            var modifiers = new MetricModifierSelection(
-                combination.SexModifier,
-                combination.MinimumAgeModifier,
-                combination.MaximumAgeModifier);
-
-            if (!DashboardMetricCombinationRules.CanCombine(
-                    filterKeys,
-                    combination.IsHealth,
-                    modifiers.Sex,
-                    modifiers.MinimumAge,
-                    modifiers.MaximumAge))
-            {
-                continue;
-            }
-
-            var combinationKey = GetCombinationFilterKey(combination);
-            if (targetDashboard.Any(metric => string.Equals(metric.FilterKey, combinationKey, StringComparison.OrdinalIgnoreCase)))
-            {
-                continue;
-            }
-
-            var total = await dash.CountPatientsByFilterAsync(combinationKey);
-            targetDashboard.Add(CreateCombinedDashboard(
-                selectedMetrics,
-                combinationKey,
-                total,
-                BuildModifierSummary(modifiers, GetDefaultSummary(combination.IsHealth))));
-        }
     }
 
     private static Dashboard CreateCombinedDashboard(IReadOnlyList<Dashboard> metrics, string combinationKey, int total, string summary)
@@ -899,32 +728,6 @@ public partial class OverallViewModel : BaseViewModel
                 combination.MaximumAgeModifier));
         }
     }
-    private static void ApplyDashboardOrder(ObservableCollection<Dashboard> dashboard, IReadOnlyList<string> persistedOrder)
-    {
-        if (dashboard.Count <= 1 || persistedOrder.Count == 0)
-        {
-            return;
-        }
-
-        var order = persistedOrder
-            .Select((filterKey, index) => new { filterKey, index })
-            .GroupBy(item => item.filterKey, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.First().index, StringComparer.OrdinalIgnoreCase);
-
-        var orderedItems = dashboard
-            .Select((metric, index) => new { metric, index })
-            .OrderBy(item => order.TryGetValue(item.metric.FilterKey, out var persistedIndex) ? persistedIndex : int.MaxValue)
-            .ThenBy(item => item.index)
-            .Select(item => item.metric)
-            .ToList();
-
-        dashboard.Clear();
-        foreach (var metric in orderedItems)
-        {
-            dashboard.Add(metric);
-        }
-    }
-
     private Task SaveMetricPreferencesAsync()
     {
         if (!hasLoadedMetricPreferences)

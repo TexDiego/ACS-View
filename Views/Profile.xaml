@@ -24,6 +24,13 @@
             VerticalOptions="Fill">
             <Border Style="{StaticResource CardBorder}">
                 <VerticalStackLayout Spacing="12">
+                    <Label Text="Consolidados mensais" Style="{StaticResource SectionTitle}"/>
+                    <Label Text="Histórico de indicadores e visitas." Style="{StaticResource BodyMuted}"/>
+                    <Button Text="Consolidados mensais" ImageSource="{controls:ThemedIcon Icon=DataBarVertical24, Role=OnFill}" Style="{StaticResource Buttons}" Command="{Binding OpenMonthlyConsolidations}"/>
+                </VerticalStackLayout>
+            </Border>
+            <Border Style="{StaticResource CardBorder}">
+                <VerticalStackLayout Spacing="12">
                     <Label Text="Backup e restauração" Style="{StaticResource SectionTitle}"/>
                     <Label Text="Salve uma cópia criptografada deste perfil ou recupere um arquivo .acs." Style="{StaticResource BodyMuted}"/>
                     <Button Text="Backup e restauração" Style="{StaticResource Buttons}" Command="{Binding OpenBackupPage}"/>

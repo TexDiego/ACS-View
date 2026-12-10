@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui" xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml" xmlns:vm="clr-namespace:ACS_View.ViewModels" xmlns:controls="clr-namespace:ACS_View.Controls" x:Class="ACS_View.Views.MonthlyConsolidationPage" x:DataType="vm:MonthlyConsolidationViewModel" Title="Consolidados mensais" Style="{StaticResource PageBackground}">
+    <ContentPage.ToolbarItems><ToolbarItem Text="Estatísticas" IconImageSource="{controls:ThemedIcon Icon=DataBarVertical24, Role=OnFill, IconSize=24}" Command="{Binding StatisticsCommand}"/></ContentPage.ToolbarItems>
+    <Grid Padding="{StaticResource PagePadding}" RowDefinitions="auto,auto,auto,auto,*" RowSpacing="10">
+        <controls:MonthSelectorView Title="{Binding MonthTitle}" PreviousCommand="{Binding PreviousMonthCommand}" NextCommand="{Binding NextMonthCommand}" CanGoPrevious="{Binding CanGoPreviousMonth}" CanGoNext="{Binding CanGoNextMonth}"/>
+        <ActivityIndicator Grid.Row="1" IsRunning="{Binding IsLoading}" IsVisible="{Binding IsLoading}"/>
+        <Label Grid.Row="2" Text="{Binding StatusText}" Style="{StaticResource BodyMuted}"/>
+        <Button Grid.Row="3" Text="Atualizar" Command="{Binding RetryCommand}" Style="{StaticResource PrimaryOutlineButton}" HorizontalOptions="End"/>
+        <ScrollView Grid.Row="4"><Grid x:Name="Sections" RowDefinitions="auto,auto,auto" ColumnDefinitions="*" RowSpacing="12" ColumnSpacing="12">
+            <VisualStateManager.VisualStateGroups><VisualStateGroup>
+                <VisualState x:Name="Compact"><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="0"/></VisualState.StateTriggers><VisualState.Setters>
+                    <Setter TargetName="Sections" Property="ColumnDefinitions" Value="*"/>
+                    <Setter TargetName="HealthSection" Property="Grid.Row" Value="1"/><Setter TargetName="HealthSection" Property="Grid.Column" Value="0"/>
+                    <Setter TargetName="VisitSection" Property="Grid.Row" Value="2"/><Setter TargetName="VisitSection" Property="Grid.Column" Value="0"/>
+                </VisualState.Setters></VisualState>
+                <VisualState x:Name="Wide"><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="1100"/></VisualState.StateTriggers><VisualState.Setters>
+                    <Setter TargetName="Sections" Property="ColumnDefinitions" Value="*,*,*"/>
+                    <Setter TargetName="HealthSection" Property="Grid.Row" Value="0"/><Setter TargetName="HealthSection" Property="Grid.Column" Value="1"/>
+                    <Setter TargetName="VisitSection" Property="Grid.Row" Value="0"/><Setter TargetName="VisitSection" Property="Grid.Column" Value="2"/>
+                </VisualState.Setters></VisualState>
+            </VisualStateGroup></VisualStateManager.VisualStateGroups>
+            <Border Style="{StaticResource CardBorder}" VerticalOptions="Start"><VerticalStackLayout Spacing="8"><Label Text="Métricas gerais" Style="{StaticResource SectionTitle}"/><VerticalStackLayout BindableLayout.ItemsSource="{Binding General}" BindableLayout.ItemTemplate="{StaticResource ConsolidationRowTemplate}"/></VerticalStackLayout></Border>
+            <Border x:Name="HealthSection" Grid.Row="1" Style="{StaticResource CardBorder}" VerticalOptions="Start"><VerticalStackLayout Spacing="8"><Label Text="Métricas de saúde" Style="{StaticResource SectionTitle}"/><VerticalStackLayout BindableLayout.ItemsSource="{Binding Health}" BindableLayout.ItemTemplate="{StaticResource ConsolidationRowTemplate}"/></VerticalStackLayout></Border>
+            <Border x:Name="VisitSection" Grid.Row="2" Style="{StaticResource CardBorder}" VerticalOptions="Start"><VerticalStackLayout Spacing="8"><Label Text="Visitas" Style="{StaticResource SectionTitle}"/><VerticalStackLayout BindableLayout.ItemsSource="{Binding VisitResults}" BindableLayout.ItemTemplate="{StaticResource ConsolidationRowTemplate}"/><Label Text="Visitas realizadas por linha" FontAttributes="Bold"/><VerticalStackLayout BindableLayout.ItemsSource="{Binding Visits}" BindableLayout.ItemTemplate="{StaticResource ConsolidationRowTemplate}"/><Label Text="Uma visita pode pertencer a mais de uma linha de acompanhamento." Style="{StaticResource BodyMuted}"/></VerticalStackLayout></Border>
+        </Grid></ScrollView>
+    </Grid>
+</ContentPage>

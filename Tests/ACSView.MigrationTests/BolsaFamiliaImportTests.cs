@@ -16,6 +16,7 @@ internal static class BolsaFamiliaImportTests
 {
     public static async Task Run(string directory, Action<bool, string> check)
     {
+        await DuplicateConflictTests(directory, check);
         await DualIdentityTests(directory, check);
         var c = new SQLiteAsyncConnection(Path.Combine(directory, "bolsa-import.db"));
         try
@@ -153,7 +154,10 @@ internal static class BolsaFamiliaImportTests
             using var noFamily = Workbook([Person("Ana", "02/01/2000")]);
             await Reject(async () => { await service.PrepareAsync(noFamily); }, "Bolsa import: missing family rejected");
             using var conflicting = Workbook([Family("a"), Person("Ana", "02/01/2000"), Family("b"), Person("Ana", "02/01/2000")]);
-            await Reject(async () => { await service.PrepareAsync(conflicting); }, "Bolsa import: patient assigned to conflicting map families rejected");
+            var familyConflict = await service.PrepareAsync(conflicting);
+            check(familyConflict.DuplicateConflictCount == 1 && familyConflict.IgnoredDuplicateRowCount == 2 &&
+                familyConflict.Benefits.Any(b => b.PatientId == child.Id),
+                "Bolsa import: conflicting map families skip duplicate rows and preserve existing beneficiary");
             using var incomplete = Workbook([Family("a"), ["1 - 123", "1.1 -", "", "3 - 02/01/2000"]]);
             await Reject(async () => { await service.PrepareAsync(incomplete); }, "Bolsa import: incomplete beneficiary row rejected");
             using var noTable = new MemoryStream(Encoding.UTF8.GetBytes("<html><body>Exportação sem tabela</body></html>"));
@@ -259,9 +263,10 @@ internal static class BolsaFamiliaImportTests
             invalidPreview.Benefits.Single(b => b.PatientId == older.Id).NisNumber == olderNis && invalidPreview.Issues.Any(i => i.Contains("NIS inválido")),
             "Bolsa NIS: invalid or blank imported NIS preserves existing values and reports invalid input");
         using var conflict = Workbook([Family("a"), WithNis("Ana", "02/01/2000", childNis), WithNis("Ana(O)", "02/01/2000", updatedNis)]);
-        var rejected = false;
-        try { await service.PrepareAsync(conflict); } catch (InvalidDataException) { rejected = true; }
-        check(rejected, "Bolsa NIS: conflicting duplicate rows do not arbitrarily choose a NIS");
+        var duplicate = await service.PrepareAsync(conflict);
+        check(duplicate.DuplicateConflictCount == 1 && duplicate.IgnoredDuplicateRowCount == 2 &&
+            duplicate.Benefits.Single(b => b.PatientId == child.Id).NisNumber == updatedNis,
+            "Bolsa NIS: conflicting duplicate rows are skipped without arbitrarily choosing or overwriting a NIS");
         using var genuineMismatch = Workbook([Family("a"), WithNis("Jose Nome Divergente(O)", "03/02/1980", "", "333333333333333")]);
         var mismatch = await service.PrepareAsync(genuineMismatch);
         check(mismatch.MatchedCount == 1 && mismatch.CnsOnlyMatchedCount == 1 && mismatch.Benefits.Single().PatientId == homonym.Id,
@@ -273,6 +278,83 @@ internal static class BolsaFamiliaImportTests
             conn.Execute("DELETE FROM ImportHistory");
             foreach (var entry in history) conn.Insert(entry);
         });
+    }
+
+    private static async Task DuplicateConflictTests(string directory, Action<bool, string> check)
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var c = new SQLiteAsyncConnection(Path.Combine(directory, "bolsa-duplicate-conflicts.db"));
+        try
+        {
+            var db = new DatabaseService(c); await db.InitializeAsync();
+            var context = new CurrentUserContext(); context.SetCurrentUser(1);
+            var service = new BolsaFamiliaImportService(db, context, new SpreadsheetReader());
+            var preserved = new Patient { UserId = 1, Name = "Beneficiário Anterior", BirthDate = new(1960, 1, 1), SusNumber = "111111111111111" };
+            var valid = new Patient { UserId = 1, Name = "Beneficiário Válido", BirthDate = new(2000, 1, 1) };
+            var skipped = new Patient { UserId = 1, Name = "Duplicata Nova", BirthDate = new(1980, 1, 1), SusNumber = "333333333333333" };
+            var absent = new Patient { UserId = 1, Name = "Ausente", BirthDate = new(1970, 1, 1) };
+            var foreign = new Patient { UserId = 2, Name = "Outro Perfil", BirthDate = new(1970, 1, 1) };
+            foreach (var p in new[] { preserved, valid, skipped, absent, foreign }) await c.InsertAsync(p);
+            var oldBenefit = new PatientBolsaFamilia { UserId = 1, PatientId = preserved.Id, ResponsiblePatientId = preserved.Id, NisNumber = "12345678900" };
+            await c.InsertAsync(oldBenefit);
+            await c.InsertAsync(new PatientBolsaFamilia { UserId = 1, PatientId = absent.Id, ResponsiblePatientId = absent.Id });
+            await c.InsertAsync(new PatientBolsaFamilia { UserId = 2, PatientId = foreign.Id, ResponsiblePatientId = foreign.Id });
+            string Nis(string seed)
+            {
+                var sum = seed.Zip(new[] { 3, 2, 9, 8, 7, 6, 5, 4, 3, 2 }).Sum(p => (p.First - '0') * p.Second);
+                var digit = 11 - sum % 11;
+                return seed + (digit >= 10 ? 0 : digit);
+            }
+            var firstNis = Nis("2234567890");
+            var secondNis = Nis("3234567890");
+            var validNis = Nis("4234567890");
+            string[] WithNis(string name, string date, string nis, string cns = "") => ["1 - " + nis, "1.1 - " + cns, "2 - " + name, "3 - " + date];
+            var content = new[] { Family("A"), WithNis(preserved.Name, "01/01/1960", firstNis),
+                WithNis(valid.Name, "01/01/2000", validNis), WithNis(preserved.Name, "01/01/1960", secondNis),
+                Family("B"), WithNis("Nome de Casamento", "01/01/1960", firstNis, preserved.SusNumber),
+                Family("C"), WithNis(skipped.Name, "01/01/1980", firstNis),
+                Family("D"), WithNis("Outro Sobrenome", "01/01/1980", secondNis, skipped.SusNumber) };
+            using var input = Workbook(content);
+            var plan = await service.PrepareAsync(input);
+            check(plan.DuplicateConflictCount == 2 && plan.IgnoredDuplicateRowCount == 5 && plan.MatchedCount == 1 &&
+                plan.AddedCount == 1 && plan.RemovedCount == 1,
+                "Bolsa duplicates: all conflicting occurrences skipped while valid beneficiary and true absence are processed");
+            check(plan.Benefits.All(b => b.PatientId != skipped.Id) && plan.Benefits.Single(b => b.PatientId == valid.Id).ResponsiblePatientId == valid.Id,
+                "Bolsa duplicates: no new benefit for unresolved duplicate and responsible chosen from valid family members");
+            check(plan.DuplicateWarnings.Count == 2 && plan.Issues[0] == plan.DuplicateWarnings[0] &&
+                plan.DuplicateWarnings.All(w => w.Contains(firstNis) && w.Contains(secondNis) && w.Contains("Linhas")),
+                "Bolsa duplicates: prioritized warnings identify patient, source rows and conflicting NIS");
+            // Reverse both NIS order and which family occurs first. No first/last row wins.
+            using var reverse = Mhtml(HtmlMap(new[] { Family("B"), content[5], Family("A"), content[3], content[2], content[1],
+                Family("D"), content[9], Family("C"), content[7] }));
+            var reversePlan = await service.PrepareAsync(reverse);
+            check(reversePlan.Summary == plan.Summary &&
+                reversePlan.Benefits.Single(b => b.PatientId == preserved.Id).NisNumber == oldBenefit.NisNumber,
+                "Bolsa duplicates: HTML/MHTML and reordered rows produce same non-blocking outcome");
+            await service.ApplyAsync(plan, "official-duplicates.xlsx");
+            var stored = await c.Table<PatientBolsaFamilia>().Where(b => b.UserId == 1).ToListAsync();
+            var kept = stored.Single(b => b.PatientId == preserved.Id);
+            check(kept.Id == oldBenefit.Id && kept.NisNumber == oldBenefit.NisNumber && kept.ResponsiblePatientId == oldBenefit.ResponsiblePatientId,
+                "Bolsa duplicates: previous benefit, NIS, responsible and row identity remain intact");
+            check(stored.Count == 2 && stored.Single(b => b.PatientId == valid.Id).NisNumber == validNis && stored.All(b => b.PatientId != absent.Id),
+                "Bolsa duplicates: valid beneficiary commits despite conflicts; truly absent beneficiary loses benefit");
+            var history = (await c.Table<ImportHistory>().Where(h => h.UserId == 1).ToListAsync()).Single();
+            var report = JsonSerializer.Deserialize<PatientImportResultDto>(history.ReportJson)!;
+            check(history.Status == "Concluído com pendências" && report.IgnoredCount == 5 && report.Entries.Count(e => e.Status == "Ignorado" && e.Reason.Contains("duplicata conflitante")) == 2 &&
+                report.Entries.Any(e => e.Reason.Contains("Duplicatas conflitantes: 2 pacientes (5 linhas ignoradas)")),
+                "Bolsa duplicates: completed history persists duplicate counts and diagnostics alongside successful changes");
+            check(await c.Table<Patient>().CountAsync() == 5 && await c.Table<PatientBolsaFamilia>().Where(b => b.UserId == 2 && b.PatientId == foreign.Id).CountAsync() == 1,
+                "Bolsa duplicates: other profile and registered patient data stay intact");
+            using var repeat = Workbook(content);
+            var repeatPlan = await service.PrepareAsync(repeat);
+            check(repeatPlan.AddedCount == 0 && repeatPlan.UpdatedCount == 0 && repeatPlan.RemovedCount == 0 && repeatPlan.DuplicateConflictCount == 2,
+                "Bolsa duplicates: repeated official file remains importable and keeps warning without modifying protected records");
+            using var identical = Workbook([Family("A"), WithNis(valid.Name, "01/01/2000", validNis), WithNis(valid.Name, "01/01/2000", validNis)]);
+            var identicalPlan = await service.PrepareAsync(identical);
+            check(identicalPlan.MatchedCount == 1 && identicalPlan.DuplicateConflictCount == 0,
+                "Bolsa duplicates: identical repeated NIS is deduplicated normally");
+        }
+        finally { await c.CloseAsync(); }
     }
 
     private static async Task DualIdentityTests(string directory, Action<bool, string> check)

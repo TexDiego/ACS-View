@@ -25,6 +25,16 @@ var users = await source.Table<User>().ToListAsync();
 foreach (var u in users) await Populate(source, u);
 await source.InsertAsync(new Patient { UserId = 0, Name = "legado sem proprietário" });
 await auth.LoginAsync("perfil-B", loginPassword);
+var noteReminderKey = $"note-reminder:{Guid.NewGuid():N}";
+await source.InsertAsync(new CareNotification
+{
+    UserId = context.CurrentUserId,
+    UniqueKey = noteReminderKey,
+    SourceRule = "note-reminder",
+    Category = ACS_View.Domain.Enums.CareNotificationCategory.Note,
+    Type = ACS_View.Domain.Enums.CareNotificationType.NoteReminder,
+    Message = "Lembrete para testar a restauração"
+});
 Preferences.Set($"DashboardMetricPreferences.{context.CurrentUserId}", "{\"generalOrder\":[\"patients\"]}");
 var service = new EncryptedBackupService(db, new DatabaseBackupService(db), context, auth);
 using var archive = new MemoryStream();
@@ -32,6 +42,12 @@ await service.ExportAsync(archive, loginPassword, backupPassword, default);
 Check(!Encoding.UTF8.GetString(archive.ToArray()).Contains("perfil-B"), "Identidade permanece criptografada");
 archive.Position = 0; var document = await BackupEncryptionService.DecryptAsync(archive, backupPassword);
 UserBackupData.Validate(document);
+var beforeRemoval=JsonSerializer.Deserialize<BackupDocument>(JsonSerializer.Serialize(document))!;
+beforeRemoval.SchemaVersion=12;
+foreach(var table in RemovedMapModule.Tables)beforeRemoval.Tables[table]=[];
+UserBackupData.Validate(beforeRemoval);
+Check(!beforeRemoval.Tables.Keys.Intersect(RemovedMapModule.Tables).Any()&&beforeRemoval.Tables["Patient"].Count==document.Tables["Patient"].Count,"Backup produced with the removed map module retains patients and discards only retired tables");
+
 Check(document.Tables["PatientInfectiousFollowUp"].Count==3,"TB, HIV and immunodeficiency exported only for the selected profile");
 Check(document.Tables["User"].Count == 1, "Exatamente uma conta recuperável");
 Check(document.Tables["PatientGlucoseMonitoring"].Count == 1 && document.Tables["PatientStripPickup"].Count == 1, "Monitoramento e retiradas exportados somente do perfil selecionado");
@@ -77,10 +93,19 @@ Check(restoredInfectious.Count == 3 && restoredInfectious.All(v => v.PatientId =
 var visit = await destination.Table<Visits>().FirstAsync(v => v.UserId == d.Id);
 var batch = await destination.FindAsync<VisitBatch>(visit.BatchId);
 Check(visit.PatientId == patientD.Id && batch.UserId == d.Id && visit.HouseId == patientD.HouseId, "Referências de visita, lote e residência remapeadas");
+var historyId = visit.ImportHistoryId;
+var visitImportHistory = await destination.FindAsync<ImportHistory>(historyId);
+Check(visit.Source == "Imported" && visit.TerritoryAtVisit == ACS_View.Domain.Enums.PatientTerritoryStatus.Unconfirmed && visitImportHistory.UserId == d.Id && visitImportHistory.ImportType == "Visits",
+    "Origem da visita e vínculo com importação remapeados no backup");
+Check(patientD.HealthInformationUnknown && patientD.TerritoryStatus == ACS_View.Domain.Enums.PatientTerritoryStatus.Unconfirmed &&
+    patientD.SupplementalAddress == "Endereço informado", "Vínculo territorial, saúde desconhecida e endereço complementar restaurados");
 var member = await destination.Table<FamilyMember>().FirstAsync(m => m.UserId == d.Id);
 Check(member.PatientId == patientD.Id && (await destination.FindAsync<FamilyRecord>(member.FamilyId)).UserId == d.Id, "Famílias relacionais remapeadas");
 Check(patientD.FamilyId == 7, "Número local familiar preservado, sem confundir com ID relacional");
-var notification = await destination.Table<CareNotification>().FirstAsync(n => n.UserId == d.Id);
+var restoredReminder = await destination.Table<CareNotification>().FirstAsync(n => n.UserId == d.Id && n.UniqueKey == noteReminderKey);
+Check(restoredReminder.PatientId is null && restoredReminder.Message == "Lembrete para testar a restauração",
+    "Lembrete de nota preservado no perfil restaurado sem depender do ID da nota");
+var notification = await destination.Table<CareNotification>().FirstAsync(n => n.UserId == d.Id && n.UniqueKey != noteReminderKey);
 var pregnancy = await destination.Table<PatientPregnancy>().FirstAsync(n => n.UserId == d.Id);
 Check(notification.UniqueKey == $"pregnancy:missing-data:{patientD.Id}:{pregnancy.Id}", "Identificadores derivados remapeados");
 var history = await destination.Table<ImportHistory>().FirstAsync(h => h.UserId == d.Id);
@@ -145,10 +170,22 @@ await Reject(async () => { using var s = new MemoryStream(reordered); await Back
 var oversized = blocks.ToArray(); System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(oversized.AsSpan(40), long.MaxValue);
 await Reject(async () => { using var s = new MemoryStream(oversized); await BackupEncryptionService.DecryptAsync(s, backupPassword); }, "Tamanho malicioso rejeitado antes da derivação de chave");
 var previousSchema = Clone(document); previousSchema.SchemaVersion = 4;
+foreach (var row in previousSchema.Tables["Patient"])
+{
+    row.Remove("TerritoryStatus"); row.Remove("HealthInformationUnknown"); row.Remove("SupplementalAddress");
+}
+foreach (var row in previousSchema.Tables["Visits"])
+{
+    row.Remove("Source"); row.Remove("ImportHistoryId"); row.Remove("TerritoryAtVisit");
+}
+foreach (var row in previousSchema.Tables["ImportHistory"]) row.Remove("ImportType");
 previousSchema.Tables["User"][0]["Username"] = JsonSerializer.SerializeToElement("perfil-antigo");
 foreach (var h in previousSchema.Tables["House"]) { h.Remove("SetorCensitario"); h.Remove("NumeroQuadra"); }
 int oldId = 0; await destination.RunInTransactionAsync(c => oldId = UserBackupData.Merge(c, previousSchema, null, default));
 Check((await destination.Table<House>().FirstAsync(h => h.UserId == oldId)).SetorCensitario == "01", "Backup do esquema 4 aplica transformação territorial do esquema 5");
+Check((await destination.Table<Patient>().FirstAsync(p => p.UserId == oldId)).TerritoryStatus == ACS_View.Domain.Enums.PatientTerritoryStatus.InArea &&
+    (await destination.Table<Visits>().FirstAsync(v => v.UserId == oldId)).Source == null,
+    "Backup antigo usa área legada e origem desconhecida");
 await auth.LogoutAsync();
 await Reject(async () => { using var output = new MemoryStream(); await service.ExportAsync(output, loginPassword, backupPassword, default); }, "Exportação sem sessão");
 archive.Position = 0; await service.InspectAsync(archive, backupPassword, default);
@@ -278,4 +315,14 @@ async Task Populate(SQLiteAsyncConnection c, User u)
     await c.InsertAsync(new Note { UserId = u.Id, Content = "nota " + u.Username, NotifyOn = DateTime.Now.AddDays(1) });
     await c.InsertAsync(new TerritorialAssignment { UserId = u.Id, HouseId = house.CasaId, CensusSector = "01", BlockNumber = "02" });
     await c.InsertAsync(new ImportHistory { UserId = u.Id, ReportJson = JsonSerializer.Serialize(new { Entries = new[] { new { EntityType = "Paciente", RecordId = p.Id } } }) });
+    var visitImport = new ImportHistory { UserId = u.Id, ImportType = "Visits", ReportJson = "{}" };
+    await c.InsertAsync(visitImport);
+    visit.ImportHistoryId = visitImport.Id;
+    visit.Source = "Imported";
+    visit.TerritoryAtVisit = ACS_View.Domain.Enums.PatientTerritoryStatus.Unconfirmed;
+    await c.UpdateAsync(visit);
+    p.TerritoryStatus = ACS_View.Domain.Enums.PatientTerritoryStatus.Unconfirmed;
+    p.HealthInformationUnknown = true;
+    p.SupplementalAddress = "Endereço informado";
+    await c.UpdateAsync(p);
 }

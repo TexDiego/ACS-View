@@ -14,6 +14,9 @@ internal static class HouseNumberFilterTests
         var c = new SQLiteAsyncConnection(Path.Combine(directory, "house-number-filter.db"));
         var db = new DatabaseService(c);
         await db.InitializeAsync();
+        await c.InsertAsync(new User { Id = 1, Username = "synthetic-profile-1" });
+        await c.InsertAsync(new User { Id = 2, Username = "synthetic-profile-2" });
+
         var context = new CurrentUserContext(); context.SetCurrentUser(1);
         var repository = new SQLiteHouseRepository(db, context);
         var service = new HouseService(repository);

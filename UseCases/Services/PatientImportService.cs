@@ -1,4 +1,4 @@
-﻿using ACS_View.Application.DTOs;
+using ACS_View.Application.DTOs;
 using ACS_View.Application.Interfaces;
 using ACS_View.Domain.Entities;
 using ACS_View.Domain.Enums;
@@ -83,6 +83,7 @@ namespace ACS_View.UseCases.Services
             var columns = ResolveColumns(headerMap, columnMap);
             var dataRowCount = rows.Skip(headerMatch.Value.RowIndex + 1)
                 .Count(row => !row.All(string.IsNullOrWhiteSpace));
+            result.DataRowCount = dataRowCount;
             var readPatientIds = new HashSet<int>();
             var firstRowByPatientId = new Dictionary<int, int>();
 
@@ -107,6 +108,12 @@ namespace ACS_View.UseCases.Services
                 .ToDictionary(group => group.Key, group => group.Select(item => item.Patient).ToList());
 
 
+            var byNameBirth = existingPatients.Where(p => HasValidBirthDate(p.BirthDate))
+                .GroupBy(p => (SearchTextNormalizer.Normalize(p.Name), p.BirthDate.Date))
+                .ToDictionary(group => group.Key, group => group.ToList());
+            var simplifiedNameBirth = existingPatients.Where(p => p.IsNonTerritorial && HasValidBirthDate(p.BirthDate))
+                .Select(p => (SearchTextNormalizer.Normalize(p.Name), p.BirthDate.Date)).ToHashSet();
+
             for (var rowIndex = headerMatch.Value.RowIndex + 1; rowIndex < rows.Count; rowIndex++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -118,6 +125,7 @@ namespace ACS_View.UseCases.Services
                 if (string.IsNullOrWhiteSpace(name))
                 {
                     result.IgnoredCount++;
+                    result.InsufficientIdentityRowCount++;
                     result.Errors.Add($"Linha {rowIndex + 1}: nome do paciente vazio; linha não importada.");
                     continue;
                 }
@@ -142,14 +150,25 @@ namespace ACS_View.UseCases.Services
                 foreach (var sus in susNumbers)
                     if (patientsBySusForUpsert.TryGetValue(sus, out var susMatches)) candidates.AddRange(susMatches);
                 if (hasIdentity && patientsByIdentityForUpsert.TryGetValue(identityKey, out var identityMatches)) candidates.AddRange(identityMatches);
+                var simpleKey = (SearchTextNormalizer.Normalize(name), birthDate.GetValueOrDefault().Date);
+                var hasSimplifiedCandidate = birthDate.HasValue && simplifiedNameBirth.Contains(simpleKey);
+                if (hasSimplifiedCandidate && byNameBirth.TryGetValue(simpleKey, out var simpleMatches))
+                    candidates.AddRange(simpleMatches);
                 candidates = candidates.DistinctBy(p => p.Id).ToList();
-                if (candidates.Count > 1 || (susNumbers.Count == 0 && !hasIdentity))
+                var conflictingSimplifiedCns = candidates.Count == 1 && candidates[0].IsNonTerritorial &&
+                    susNumbers.Count > 0 && candidates[0].SusNumbers.Count > 0 &&
+                    !susNumbers.Intersect(candidates[0].SusNumbers).Any();
+                if (candidates.Count > 1 || conflictingSimplifiedCns || (susNumbers.Count == 0 && !hasIdentity && !hasSimplifiedCandidate))
                 {
                     result.IgnoredCount++;
+                    result.AmbiguousPatientIds.UnionWith(candidates.Select(p => p.Id).Where(id => id > 0));
+                    if (susNumbers.Count == 0 && !hasIdentity) result.InsufficientIdentityRowCount++;
                     result.Errors.Add($"Linha {rowIndex + 1}: {name}: identidade insuficiente ou corresponde a vários cadastros ({string.Join(", ", candidates.Select(p => p.Id))}); revisão manual necessária.");
                     continue;
                 }
                 var existingPatient = candidates.SingleOrDefault();
+                // Presence is resolved here, before cloning, validation or any write.
+                if (existingPatient is { Id: > 0 }) result.IdentifiedPatientIds.Add(existingPatient.Id);
                 var before = existingPatient == null ? null : System.Text.Json.JsonSerializer.Serialize(existingPatient);
                 var patient = before == null ? new Patient() : System.Text.Json.JsonSerializer.Deserialize<Patient>(before)!;
                 // JSON omits the relational CNS collection; preserve it on the working copy.
@@ -158,6 +177,13 @@ namespace ACS_View.UseCases.Services
                 var patientChanged = isExistingPatient
                     ? UpdateImportedPatientFields(patient, name, susNumber, motherName, fatherName, observation, importedSex, birthDate)
                     : SetImportedPatientFields(patient, name, susNumber, motherName, fatherName, observation, importedSex, birthDate);
+
+                var promotingSimplifiedPatient = existingPatient?.IsNonTerritorial == true;
+                if (promotingSimplifiedPatient)
+                {
+                    patient.TerritoryStatus = default;
+                    patientChanged = true;
+                }
 
                 foreach (var condition in columns.ConditionColumnIndexes)
                 {
@@ -197,6 +223,8 @@ namespace ACS_View.UseCases.Services
                 var conditionChanges = new List<string>();
                 void RecordRowFailure(Exception exception)
                 {
+                    if (patient.Id > 0 && result.IdentifiedPatientIds.Contains(patient.Id))
+                        result.PatientIdsWithUpdateFailures.Add(patient.Id);
                     if (entry == null) result.IgnoredCount++;
                     else
                     {
@@ -228,6 +256,7 @@ namespace ACS_View.UseCases.Services
                         await patientService.CreatePatient(patient);
                     }
 
+                    if (patient.Id > 0) result.IdentifiedPatientIds.Add(patient.Id);
                     entry = new ImportAuditEntryDto
                     {
                         RowNumber = rowIndex + 1, RecordId = patient.Id, Description = patient.Name,
@@ -252,6 +281,14 @@ namespace ACS_View.UseCases.Services
                             patientsByIdentityForUpsert.TryGetValue(oldIdentity, out var oldIdentityMatches))
                             oldIdentityMatches.RemoveAll(p => p.Id == patient.Id);
                     }
+                    if (existingPatient != null && byNameBirth.TryGetValue(
+                        (SearchTextNormalizer.Normalize(existingPatient.Name), existingPatient.BirthDate.Date), out var previousNameBirth))
+                        previousNameBirth.RemoveAll(p => p.Id == patient.Id);
+                    var savedNameBirth = (SearchTextNormalizer.Normalize(patient.Name), patient.BirthDate.Date);
+                    if (!byNameBirth.TryGetValue(savedNameBirth, out var savedMatches))
+                        byNameBirth[savedNameBirth] = savedMatches = [];
+                    savedMatches.Add(patient);
+
                     foreach (var savedSus in patient.SusNumbers)
                     {
                         if (!patientsBySusForUpsert.TryGetValue(savedSus, out var matches)) patientsBySusForUpsert[savedSus] = matches = [];
@@ -267,7 +304,8 @@ namespace ACS_View.UseCases.Services
                     var explicitConditions = columns.ConditionColumnIndexes
                         // A blank cell in a supplied health column clears the condition.
                         // Missing columns and invalid values do not overwrite existing data.
-                        .Where(map => ParseImportedHealthCondition(GetCell(row, map.ColumnIndex)) is not null)
+                        .Where(map => (!promotingSimplifiedPatient || !string.IsNullOrWhiteSpace(GetCell(row, map.ColumnIndex))) &&
+                                      ParseImportedHealthCondition(GetCell(row, map.ColumnIndex)) is not null)
                         .Select(map => map.ConditionName).ToList();
                     var conditionsChanged = await SyncImportedConditionsAsync(patient.Id, explicitConditions, importedConditions, conditionChanges);
                     if (conditionsChanged) result.Details.Add($"Linha {rowIndex + 1}: condições de saúde atualizadas: {string.Join(", ", explicitConditions)}.");
@@ -325,6 +363,8 @@ namespace ACS_View.UseCases.Services
                 }
             }
 
+            // Family-link audit events below do not add evidence of spreadsheet presence.
+            result.PatientRowsReadCompletely = true;
             if (columnMap.EnableAutomaticFamilyLinking && rowContexts.Count > 0)
             {
                 var beforeLinks = (await patientService.GetAllPatients() ?? []).ToDictionary(p => p.Id,

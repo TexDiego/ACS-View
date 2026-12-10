@@ -34,6 +34,12 @@ public sealed class ImportHistoryPage : ContentPage, ITabReselectionGuard
             imports.SelectedItem = null;
             try
             {
+                if (entry.ImportType == "Visits")
+                {
+                    var visitReport = JsonSerializer.Deserialize<VisitImportReport>(entry.ReportJson);
+                    await DisplayAlertAsync("Importação de visitas", $"{entry.FileName}\n{FormatDate(entry.FinishedAt)}\n{visitReport?.FormatSummary(true)}", "Fechar");
+                    return;
+                }
                 var report = JsonSerializer.Deserialize<PatientImportResultDto>(entry.ReportJson) ?? new();
                 var summary = new Label { Text = $"{entry.FileName}\nInício: {FormatDate(entry.StartedAt)}\nFim: {FormatDate(entry.FinishedAt)}\n{entry.Status}\nImportados: {report.ImportedCount} · Mesclados: {report.MergedCount} · Ignorados: {report.IgnoredCount}\nDuplicidades na planilha: {report.DuplicateRowCount} linhas repetidas de {report.DuplicatePatientCount} pacientes (inclui repetições sem alteração)." };
                 var isBolsaFamilia = report.Entries.Any(item => item.EntityType == "Bolsa Família");

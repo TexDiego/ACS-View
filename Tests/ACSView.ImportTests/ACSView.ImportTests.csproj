@@ -6,6 +6,10 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Application/DTOs/PatientReconciliationResultDto.cs" />
+    <Compile Include="../../UseCases/Services/PatientReconciliationComparison.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="ExcelDataReader" Version="3.8.0" />
     <PackageReference Include="HtmlAgilityPack" Version="1.12.4" />
     <PackageReference Include="MimeKitLite" Version="4.14.0" />
@@ -58,6 +62,7 @@
     <Compile Include="../../Application/DTOs/PatientListFilterDto.cs" Link="Application/DTOs/PatientListFilterDto.cs" />
     <Compile Include="../../Application/DTOs/HouseListItemDto.cs" Link="Application/DTOs/HouseListItemDto.cs" />
     <Compile Include="../../Domain/Entities/PatientSusNumber.cs" />
+    <Compile Include="../../Domain/Enums/PatientTerritoryStatus.cs" />
     <Compile Include="../../Domain/Entities/Patient.cs" Link="Domain/Entities/Patient.cs" />
     <Compile Include="../../Domain/ValueObjects/SusNumberSet.cs" Link="Domain/ValueObjects/SusNumberSet.cs" />
     <Compile Include="../../Domain/Entities/House.cs" Link="Domain/Entities/House.cs" />

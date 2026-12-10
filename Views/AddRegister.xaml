@@ -598,6 +598,13 @@
                 Margin="0"
                 Text="{Binding Observacao, Mode=TwoWay}"/>
 
+            <Entry IsVisible="{Binding IsNonTerritorial}" Placeholder="Endereço informado"
+                   Text="{Binding SupplementalAddress, Mode=TwoWay}" MaxLength="400" />
+            <HorizontalStackLayout IsVisible="{Binding IsNonTerritorial}" Spacing="8">
+                <CheckBox IsChecked="{Binding HealthInformationUnknown, Mode=TwoWay}" />
+                <Label Text="Informações de saúde incompletas" VerticalOptions="Center" />
+            </HorizontalStackLayout>
+
             <Label
                 Text="Condições de saúde"
                 FontSize="20"

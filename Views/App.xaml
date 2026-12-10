@@ -11,6 +11,7 @@
                 <ResourceDictionary Source="../Resources/Styles/Styles.xaml" />
                 <ResourceDictionary Source="../Resources/Styles/DesktopTemplates.xaml" />
                 <ResourceDictionary Source="../Resources/Styles/DesktopFamilies.xaml" />
+                <ResourceDictionary Source="../Resources/Styles/MonthlyStatistics.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>

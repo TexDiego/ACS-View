@@ -1,11 +1,11 @@
-﻿using ACS_View.Domain.ValueObjects;
+using ACS_View.Domain.ValueObjects;
 using System.Globalization;
 
 namespace ACS_View.Application.Querying;
 
 public static class PatientFilterSqlBuilder
 {
-    private const string PatientBirthDateSql = """
+    public const string PatientBirthDateSql = """
         CASE
             WHEN p.BirthDate IS NULL
                 THEN NULL
@@ -18,7 +18,7 @@ public static class PatientFilterSqlBuilder
         END
         """;
 
-    public static void AddFilterClause(string? filterKey, List<string> whereParts, List<object> parameters)
+    public static void AddFilterClause(string? filterKey, List<string> whereParts, List<object> parameters, DateTime? referenceDate = null)
     {
         var baseFilterKey = DashboardFilterKeys.GetBaseFilterKey(filterKey);
         var modifiers = DashboardFilterKeys.GetModifiers(filterKey);
@@ -27,10 +27,15 @@ public static class PatientFilterSqlBuilder
 
         if (!string.IsNullOrWhiteSpace(baseFilterKey) && baseFilterKey != DashboardFilterKeys.All)
         {
-            AddBaseFilterClause(baseFilterKey, whereParts, parameters);
+            AddBaseFilterClause(baseFilterKey, whereParts, parameters, referenceDate);
         }
 
-        AddModifierClauses(modifiers, whereParts, parameters);
+        AddModifierClauses(modifiers, whereParts, parameters, referenceDate);
+        if (referenceDate.HasValue)
+        {
+            var literal = referenceDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            for(var i=0;i<whereParts.Count;i++) whereParts[i]=whereParts[i].Replace("'now', 'localtime'", "'"+literal+"'", StringComparison.Ordinal);
+        }
     }
 
     private static void AddStatusClause(string baseFilterKey, List<string> whereParts)
@@ -40,7 +45,7 @@ public static class PatientFilterSqlBuilder
             : "COALESCE(p.IsActive, 1) = 1");
     }
 
-    private static void AddBaseFilterClause(string filterKey, List<string> whereParts, List<object> parameters)
+    private static void AddBaseFilterClause(string filterKey, List<string> whereParts, List<object> parameters, DateTime? referenceDate)
     {
         if (string.IsNullOrWhiteSpace(filterKey) || filterKey == DashboardFilterKeys.All)
         {
@@ -51,13 +56,13 @@ public static class PatientFilterSqlBuilder
         {
             foreach (var part in DashboardFilterKeys.GetCombinationParts(filterKey))
             {
-                AddFilterClause(part, whereParts, parameters);
+                AddFilterClause(part, whereParts, parameters, referenceDate);
             }
 
             return;
         }
 
-        var today = DateTime.Today;
+        var today = (referenceDate ?? DateTime.Today).Date;
 
         switch (filterKey)
         {
@@ -342,7 +347,7 @@ public static class PatientFilterSqlBuilder
     private static void AddModifierClauses(
         DashboardFilterModifiers modifiers,
         List<string> whereParts,
-        List<object> parameters)
+        List<object> parameters, DateTime? referenceDate)
     {
         if (!string.IsNullOrWhiteSpace(modifiers.Sex))
         {
@@ -350,7 +355,7 @@ public static class PatientFilterSqlBuilder
             parameters.Add(modifiers.Sex.Trim());
         }
 
-        var today = DateTime.Today;
+        var today = (referenceDate ?? DateTime.Today).Date;
         if (modifiers.MinimumAge.HasValue)
         {
             whereParts.Add("p.BirthDate <= ?");

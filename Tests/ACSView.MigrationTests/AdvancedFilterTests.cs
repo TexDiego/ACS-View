@@ -14,6 +14,7 @@ internal static class AdvancedFilterTests
         {
             var db = new DatabaseService(c);
             await db.InitializeAsync();
+            await c.InsertAsync(new User { Id = 1, Username = "synthetic-profile-1" });
             var context = new CurrentUserContext();
             context.SetCurrentUser(1);
             var repository = new SQLitePatientRepository(db, context);

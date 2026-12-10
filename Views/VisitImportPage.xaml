@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:ACS_View.ViewModels"
+             xmlns:dto="clr-namespace:ACS_View.Application.DTOs"
+             xmlns:entity="clr-namespace:ACS_View.Domain.Entities"
+             x:Class="ACS_View.Views.VisitImportPage" x:DataType="vm:VisitImportViewModel"
+             Style="{StaticResource PageBackground}" Title="Importar visitas">
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" Padding="{StaticResource PagePadding}" RowSpacing="8">
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+            <Button Text="Selecionar planilha .xlsx" Command="{Binding OpenCommand}" />
+            <Button Grid.Column="1" Text="Confirmar importação" IsVisible="{Binding HasPreview}" Command="{Binding ConfirmCommand}" />
+        </Grid>
+        <VerticalStackLayout Grid.Row="1" IsVisible="{Binding Busy}" Spacing="4">
+            <ActivityIndicator IsRunning="{Binding Busy}" />
+            <Button Text="Cancelar leitura" Command="{Binding OpenCancelCommand}" />
+            <Button Text="Cancelar gravação" Command="{Binding ConfirmCancelCommand}" />
+        </VerticalStackLayout>
+        <Label Grid.Row="2" Text="{Binding Message}" />
+        <CollectionView Grid.Row="3" ItemsSource="{Binding Issues}" SelectedItem="{Binding SelectedIssue}" SelectionMode="Single">
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="dto:VisitImportIssue">
+                    <Label Text="{Binding Display}" Padding="8" LineBreakMode="WordWrap" />
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+        </CollectionView>
+        <SearchBar Grid.Row="4" Text="{Binding PatientSearch}" Placeholder="Localizar pessoa para revisar linha selecionada" IsVisible="{Binding HasPreview}" />
+        <Grid Grid.Row="5" ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasPreview}">
+            <Picker Title="Selecionar cadastro" ItemsSource="{Binding Candidates}" SelectedItem="{Binding SelectedPatient}">
+                <Picker.ItemDisplayBinding>
+                    <Binding Path="Name" x:DataType="entity:Patient" />
+                </Picker.ItemDisplayBinding>
+            </Picker>
+            <Button Grid.Column="1" Text="Vincular linha" Command="{Binding ResolveCommand}" />
+        </Grid>
+    </Grid>
+</ContentPage>

@@ -26,20 +26,15 @@ public sealed class NoteReminderService(
 
     private async Task ReconcileCoreAsync()
     {
+        var now = Now;
+        await store.PublishDueAsync(now);
         var notes = await store.GetAllAsync();
         var pending = await scheduler.GetPendingAsync();
-        var now = Now;
         var future = notes.Where(n => n.NotifyOn > now).ToDictionary(n => n.Id);
 
         // Remove orphaned requests, including those left by bulk note deletion.
         foreach (var item in pending.Where(p => p.Id > 0 && !future.ContainsKey(p.Id)))
             await scheduler.CancelAsync(item.Id);
-
-        foreach (var note in notes.Where(n => n.NotifyOn <= now))
-        {
-            await store.SetAsync(note, null, null);
-            // Cancel pending alarms only; keep already delivered notifications visible.
-        }
 
         if (!await scheduler.CanScheduleAsync()) return;
         foreach (var note in future.Values)

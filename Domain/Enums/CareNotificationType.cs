@@ -12,5 +12,6 @@ public enum CareNotificationType
 
     ChildVaccineOverdue = 100,
     VisitPending = 200,
-    IncompleteRegistration = 300
+    IncompleteRegistration = 300,
+    NoteReminder = 400
 }

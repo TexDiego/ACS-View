@@ -13,6 +13,8 @@ internal static class QuickVisitTests
         try
         {
             var db = new DatabaseService(c); await db.InitializeAsync();
+            await c.InsertAsync(new User { Id = 1, Username = "synthetic-profile-1" });
+
             var context = new CurrentUserContext(); context.SetCurrentUser(1);
             var service = new VisitsService(db, context);
             var house = new House { UserId=1, Rua="Synthetic" }; await c.InsertAsync(house);

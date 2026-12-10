@@ -38,6 +38,7 @@
     <Compile Include="../../UseCases/Services/RelationalDataService.cs" />
     <Compile Include="../../UseCases/Services/UserDataCleanupService.cs" />
     <Compile Include="../../UseCases/Services/VisitsService.cs" />
+    <Compile Include="../../UseCases/Services/VisitImportService.cs" />
     <Compile Include="../../UseCases/Services/VaccineService.cs" />
     <Compile Include="../../Application/Interfaces/IVaccineService.cs" />
     <Compile Include="../../UseCases/Services/PregnancyService.cs" />
@@ -78,4 +79,5 @@
     <Compile Include="../../Infrastructure/Data/SQLite/SQLiteConditionsRepository.cs" />
     <Compile Include="../../Infrastructure/Data/SQLite/SQLitePatientBolsaFamiliaRepository.cs" />
   </ItemGroup>
+  <ItemGroup><Compile Include="../../UseCases/Services/VisitMonthlyAggregation.cs" /></ItemGroup>
 </Project>

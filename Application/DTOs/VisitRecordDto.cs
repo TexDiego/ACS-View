@@ -16,6 +16,7 @@ public sealed class VisitRecordDto
     public DateTime VisitDate { get; init; }
     public string Status { get; init; } = string.Empty;
     public string StatusText { get; init; } = string.Empty;
+    public string OriginLabel { get; init; } = string.Empty;
     public string CareLinesText { get; init; } = string.Empty;
     public string Notes { get; init; } = string.Empty;
 }

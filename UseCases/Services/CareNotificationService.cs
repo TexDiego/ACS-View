@@ -1,5 +1,6 @@
 using ACS_View.Application.DTOs;
 using ACS_View.Application.Interfaces;
+using ACS_View.Application.Reminders;
 using ACS_View.Domain.Entities;
 using ACS_View.Domain.Enums;
 using ACS_View.Domain.ValueObjects;
@@ -9,9 +10,13 @@ namespace ACS_View.UseCases.Services;
 
 internal sealed class CareNotificationService(
     IDatabaseService databaseService,
-    ICurrentUserContext currentUserContext) : ICareNotificationService
+    ICurrentUserContext currentUserContext,
+    INoteReminderStore noteReminderStore,
+    TimeProvider clock) : ICareNotificationService
 {
     private readonly SQLiteAsyncConnection _connection = databaseService.Connection;
+
+    public event EventHandler? ActiveNotificationsChanged;
 
     public async Task RefreshPregnancyNotificationsAsync()
     {
@@ -125,22 +130,15 @@ internal sealed class CareNotificationService(
         }
 
         await ResolveStalePregnancyNotificationsAsync(userId, generatedKeys);
+        ActiveNotificationsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public async Task<IReadOnlyList<CareNotificationDto>> GetActiveAsync(int take = 10)
     {
         var userId = currentUserContext.RequireCurrentUserId();
-        var today = DateTime.Today;
-        var notifications = await _connection.Table<CareNotification>()
-            .Where(notification =>
-                notification.UserId == userId &&
-                (notification.Status == CareNotificationStatus.Active ||
-                 notification.Status == CareNotificationStatus.Snoozed))
-            .ToListAsync();
+        await noteReminderStore.PublishDueAsync(clock.GetLocalNow().DateTime);
+        var notifications = await ActiveQuery(userId).ToListAsync();
         var active = notifications
-            .Where(notification => notification.Status == CareNotificationStatus.Active ||
-                                   notification.SnoozedUntil is null ||
-                                   notification.SnoozedUntil.Value.Date <= today)
             .OrderByDescending(notification => notification.Priority)
             .ThenBy(notification => notification.DueDate ?? DateTime.MaxValue)
             .ThenByDescending(notification => notification.GeneratedAt)
@@ -160,13 +158,26 @@ internal sealed class CareNotificationService(
                 : string.Empty,
             PriorityText = GetPriorityText(notification.Priority),
             CategoryText = GetCategoryText(notification.Category),
-            DueText = notification.DueDate is null ? string.Empty : notification.DueDate.Value.ToString("dd/MM/yyyy")
+            DueText = notification.DueDate?.ToString(notification.Type == CareNotificationType.NoteReminder
+                ? "dd/MM/yyyy HH:mm" : "dd/MM/yyyy") ?? string.Empty
         }).ToList();
     }
 
     public async Task<int> CountActiveAsync()
     {
-        return (await GetActiveAsync(100)).Count;
+        var userId = currentUserContext.RequireCurrentUserId();
+        await noteReminderStore.PublishDueAsync(clock.GetLocalNow().DateTime);
+        return await ActiveQuery(userId).CountAsync();
+    }
+
+    private AsyncTableQuery<CareNotification> ActiveQuery(int userId)
+    {
+        var tomorrow = DateTime.Today.AddDays(1);
+        return _connection.Table<CareNotification>().Where(notification =>
+            notification.UserId == userId &&
+            (notification.Status == CareNotificationStatus.Active ||
+             (notification.Status == CareNotificationStatus.Snoozed &&
+              (notification.SnoozedUntil == null || notification.SnoozedUntil < tomorrow))));
     }
 
     public Task ResolveAsync(int notificationId)
@@ -190,6 +201,7 @@ internal sealed class CareNotificationService(
         notification.Status = CareNotificationStatus.Snoozed;
         notification.SnoozedUntil = snoozedUntil.Date;
         await _connection.UpdateAsync(notification);
+        ActiveNotificationsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private async Task<string> UpsertAsync(CareNotification notification)
@@ -269,6 +281,7 @@ internal sealed class CareNotificationService(
         }
 
         await _connection.UpdateAsync(notification);
+        ActiveNotificationsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private Task<CareNotification?> GetByIdForCurrentUserAsync(int notificationId)
@@ -298,6 +311,7 @@ internal sealed class CareNotificationService(
     {
         return category switch
         {
+            CareNotificationCategory.Note => "Notas",
             CareNotificationCategory.Pregnancy => "Gestação",
             CareNotificationCategory.Puerperium => "Puerpério",
             CareNotificationCategory.Vaccination => "Vacinação",

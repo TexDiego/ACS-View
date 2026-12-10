@@ -2,6 +2,7 @@ namespace ACS_View.Domain.ValueObjects
 {
     public static class DataChangeTracker
     {
+        public static event Action? MetricsChanged;
         private static int patientsVersion;
         private static int housesVersion;
         private static int visitsVersion;
@@ -18,16 +19,19 @@ namespace ACS_View.Domain.ValueObjects
         public static void MarkPatientsChanged()
         {
             Interlocked.Increment(ref patientsVersion);
+            MetricsChanged?.Invoke();
         }
 
         public static void MarkHousesChanged()
         {
             Interlocked.Increment(ref housesVersion);
+            MetricsChanged?.Invoke();
         }
 
         public static void MarkVisitsChanged()
         {
             Interlocked.Increment(ref visitsVersion);
+            MetricsChanged?.Invoke();
         }
 
         public static void MarkNotesChanged()

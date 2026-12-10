@@ -30,6 +30,23 @@ try
     await reminderStore.SetAsync(storedReminder, legacyReminderTime.AddHours(1), "Mensagem de teste");
     preservedReminder = await connection.FindAsync<Note>(1);
     Check(preservedReminder.NotifyOn == legacyReminderTime.AddHours(1) && preservedReminder.ReminderMessage == "Mensagem de teste" && preservedReminder.UserId == 1 && preservedReminder.Content == storedReminder.Content, "Reminder persistence changes only reminder fields with owner guard");
+    await reminderStore.PublishDueAsync(legacyReminderTime);
+    Check(await connection.Table<CareNotification>().CountAsync() == 0, "Future note reminder stays pending");
+    var dueTime = legacyReminderTime.AddHours(1);
+    await connection.ExecuteAsync("CREATE UNIQUE INDEX IF NOT EXISTS Test_CareNotification_User_Key ON CareNotification(UserId, UniqueKey)");
+    await connection.InsertAsync(new CareNotification { UserId = 1, Title = "Lembrete anterior com chave vazia" });
+    await connection.InsertAsync(new Note { UserId = 1, Content = "Segundo lembrete", NotifyOn = dueTime });
+    await Task.WhenAll(reminderStore.PublishDueAsync(dueTime), reminderStore.PublishDueAsync(dueTime));
+    var reminders = await connection.Table<CareNotification>().Where(notification => notification.UserId == 1).ToListAsync();
+    Check(reminders.Count == 3 && reminders.Select(notification => notification.UniqueKey).Distinct().Count() == 3,
+        "Multiple due notes publish exactly once with the unique index and preserve a legacy empty key");
+    var publishedReminder = reminders.Single(notification => notification.Message == "Mensagem de teste");
+    Check(publishedReminder.UserId == 1 && publishedReminder.Message == "Mensagem de teste" &&
+          publishedReminder.DueDate == dueTime && publishedReminder.Status == ACS_View.Domain.Enums.CareNotificationStatus.Active,
+        "Due note becomes one active internal notification with its owner, message and scheduled time");
+    preservedReminder = await connection.FindAsync<Note>(1);
+    Check(preservedReminder.NotifyOn is null && preservedReminder.Content == storedReminder.Content,
+        "Publishing clears the schedule and preserves the note");
     var old = (await db.GetUserByUsernameAsync("antigo"))!;
     Check(old.Password == "" && old.SecurityAnswer == "" && old.SecurityQuestion == "", "Migration clears plaintext and questions");
     Check(PasswordHasher.Verify("senha antiga", old.PasswordHash, old.PasswordSalt, old.PasswordHashVersion), "Migration preserves old password");

@@ -24,6 +24,7 @@ namespace ACS_View.ViewModels
         private bool _hasMorePatients = true;
         private int _loadedPatientsCount;
         private int _loadVersion;
+        private readonly SemaphoreSlim _listUpdateGate = new(1);
         private int _loadedPatientsVersion = -1;
         private string _lastLoadedSearch = string.Empty;
         private string _lastLoadedFilter = string.Empty;
@@ -131,6 +132,7 @@ namespace ACS_View.ViewModels
 
             try
             {
+                var dataVersion = DataChangeTracker.PatientsVersion;
                 var result = await _patientService.GetPatientListAsync(normalizedSearch, 0, PageSize, filter);
                 if (loadVersion != _loadVersion)
                 {
@@ -142,6 +144,12 @@ namespace ACS_View.ViewModels
                 RunOnMainThread(() =>
                 {
                     if (loadVersion != _loadVersion) return;
+                    if (dataVersion != DataChangeTracker.PatientsVersion)
+                    {
+                        _ = RefreshPatientsAsync(search, useDebounce: false);
+                        return;
+                    }
+
                     Patients = firstPage;
                     TotalRecords = result.TotalCount;
                     _loadedPatientsCount = Patients.Count;
@@ -180,11 +188,13 @@ namespace ACS_View.ViewModels
                 return;
             }
 
-            IsLoadingMore = true;
             var loadVersion = _loadVersion;
-
+            await _listUpdateGate.WaitAsync();
             try
             {
+                if (loadVersion != _loadVersion || IsLoading || !_hasMorePatients) return;
+
+                IsLoadingMore = true;
                 var result = await _patientService.GetPatientListAsync(SearchText, _loadedPatientsCount, PageSize, _listFilter.Clone());
                 if (loadVersion != _loadVersion) return;
 
@@ -210,6 +220,7 @@ namespace ACS_View.ViewModels
             finally
             {
                 if (loadVersion == _loadVersion) IsLoadingMore = false;
+                _listUpdateGate.Release();
             }
         }
 
@@ -236,9 +247,25 @@ namespace ACS_View.ViewModels
 
             if (!confirm || sessionVersion != DataChangeTracker.SessionVersion) return;
 
+            await _listUpdateGate.WaitAsync();
             try
             {
+                if (sessionVersion != DataChangeTracker.SessionVersion) return;
+
+                var dataVersion = DataChangeTracker.PatientsVersion;
                 await _patientService.DeletePatient(id);
+                if (sessionVersion != DataChangeTracker.SessionVersion) return;
+
+                var item = Patients.FirstOrDefault(record => record.Id == id);
+                if (item is null) return;
+
+                TotalRecords--;
+                _loadedPatientsCount = Patients.Count - 1;
+                _hasMorePatients = _loadedPatientsCount < TotalRecords;
+                if (_loadedPatientsVersion == dataVersion && DataChangeTracker.PatientsVersion == dataVersion + 1)
+                    _loadedPatientsVersion = DataChangeTracker.PatientsVersion;
+
+                Patients.Remove(item);
             }
             catch (Exception ex)
             {
@@ -247,9 +274,10 @@ namespace ACS_View.ViewModels
                     await DisplayAlertAsync("Erro", "Não foi possível excluir o cadastro.", "OK");
                 return;
             }
-
-            if (sessionVersion == DataChangeTracker.SessionVersion)
-                await RefreshPatientsAsync(SearchText, useDebounce: false);
+            finally
+            {
+                _listUpdateGate.Release();
+            }
         }
 
         private async Task EditRecordAsync(PatientListItemDto patientListItem)

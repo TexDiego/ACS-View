@@ -18,7 +18,7 @@ public partial class VisitRecordsViewModel : BaseViewModel
     private readonly IPersonsInfoPopupService personsInfoPopupService;
     private readonly ISnackbarService snackbarService;
     private readonly DateTime currentMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
-    private readonly DateTime minimumMonth = new(DateTime.Today.AddYears(-1).Year, DateTime.Today.AddYears(-1).Month, 1);
+    private readonly DateTime minimumMonth = VisitHistoryPeriod.FirstVisibleMonth(DateTime.Today);
     private int loadedVersion = -1;
     private bool hasLoaded;
     private bool isPersonPopupOpen;
@@ -65,6 +65,12 @@ public partial class VisitRecordsViewModel : BaseViewModel
         NextMonthCommand = new Command(async () => await ChangeMonthAsync(1));
         UpdateMonthState();
     }
+
+    [RelayCommand]
+    private Task ImportVisitsAsync() => Shell.Current.GoToAsync("visitimport");
+
+    [RelayCommand]
+    private Task ExternalVisitAsync() => Shell.Current.GoToAsync("externalvisit");
 
     internal async Task LoadAsync(bool force = false)
     {

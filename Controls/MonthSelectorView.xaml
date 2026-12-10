@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui" xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml" xmlns:controls="clr-namespace:ACS_View.Controls" x:Class="ACS_View.Controls.MonthSelectorView" x:Name="Root" x:DataType="controls:MonthSelectorView">
+    <Grid BindingContext="{x:Reference Root}" ColumnDefinitions="auto,*,auto" ColumnSpacing="8" Margin="0,0,0,18">
+        <Button Text="Anterior" Style="{StaticResource PrimaryOutlineButton}" Command="{Binding PreviousCommand}" IsEnabled="{Binding CanGoPrevious}"/>
+        <Label Grid.Column="1" Text="{Binding Title}" Style="{StaticResource SectionTitle}" HorizontalTextAlignment="Center" VerticalTextAlignment="Center"/>
+        <Button Grid.Column="2" Text="Próximo" Style="{StaticResource PrimaryOutlineButton}" Command="{Binding NextCommand}" IsEnabled="{Binding CanGoNext}"/>
+    </Grid>
+</ContentView>

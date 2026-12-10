@@ -11,38 +11,21 @@
              Style="{StaticResource PageBackground}"
              Title="Registros de visitas">
 
+    <ContentPage.ToolbarItems>
+        <ToolbarItem Text="Importar visitas" ToolTipProperties.Text="Importar visitas"
+                     IconImageSource="{icons:ThemedIcon Icon=AppFolder24, Role=OnFill}" Command="{Binding ImportVisitsCommand}" />
+        <ToolbarItem Text="Registrar visita externa" ToolTipProperties.Text="Registrar visita externa"
+                     IconImageSource="{icons:ThemedIcon Icon=PersonAdd24, Role=OnFill}" Command="{Binding ExternalVisitCommand}" />
+    </ContentPage.ToolbarItems>
+
     <Grid
         RowDefinitions="auto,auto,auto,*"
         Padding="{StaticResource PagePadding}"
         RowSpacing="0">
 
-        <Grid
-            Grid.Row="0"
-            ColumnDefinitions="auto,*,auto"
-            ColumnSpacing="10"
-            BackgroundColor="Transparent"
-            Margin="0,0,0,18">
-
-            <Button
-                Text="Anterior"
-                Style="{StaticResource PrimaryOutlineButton}"
-                Command="{Binding PreviousMonthCommand}"
-                IsEnabled="{Binding CanGoPreviousMonth}"/>
-
-            <Label
-                Grid.Column="1"
-                Text="{Binding MonthTitle}"
-                Style="{StaticResource SectionTitle}"
-                HorizontalTextAlignment="Center"
-                VerticalTextAlignment="Center"/>
-
-            <Button
-                Grid.Column="2"
-                Text="Próximo"
-                Style="{StaticResource PrimaryOutlineButton}"
-                Command="{Binding NextMonthCommand}"
-                IsEnabled="{Binding CanGoNextMonth}"/>
-        </Grid>
+        <icons:MonthSelectorView Grid.Row="0" Title="{Binding MonthTitle}"
+                                 PreviousCommand="{Binding PreviousMonthCommand}" NextCommand="{Binding NextMonthCommand}"
+                                 CanGoPrevious="{Binding CanGoPreviousMonth}" CanGoNext="{Binding CanGoNextMonth}"/>
 
         <CollectionView
             Grid.Row="1"
@@ -227,6 +210,9 @@
                                                                         Style="{StaticResource BodyMuted}"
                                                                         FontSize="12"/>
 
+                                                                    <Label Text="{Binding OriginLabel}" FontSize="11"
+                                                                           Style="{StaticResource BodyMuted}"
+                                                                           IsVisible="{Binding OriginLabel, Converter={converters:NullValueToBoolConverter}}" />
                                                                     <Label
                                                                         Text="{Binding Notes}"
                                                                         Style="{StaticResource BodyMuted}"

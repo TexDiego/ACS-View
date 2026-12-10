@@ -11,7 +11,7 @@ internal static class UserBackupData
 {
     // Order is deliberate; patient self references and batch references are deferred
     // by temporarily removing ONLY the trusted destination's reference triggers.
-    internal static readonly string[] OwnedTables = ["User", "House", "Patient", "Family", "Vaccines", "FamilyRecord", "LegacyFamilyMap", "FamilyMember", "FamilyResidenceHistory", "PatientPhone", "PatientSusNumber", "PatientConditions", "PatientCID", "PatientBolsaFamilia", "PatientInsulinDependency", "PatientPregnancy", "PatientVaccineDose", "VisitBatch", "Visits", "VisitCareLine", "Note", "CareNotification", "TerritorialAssignment", "ImportHistory", "MigrationIssue", "FamilyRelationship", "PatientGlucoseMonitoring", "PatientStripPickup", "PatientInfectiousFollowUp"];
+    internal static readonly string[] OwnedTables = ["User", "House", "Patient", "Family", "Vaccines", "FamilyRecord", "LegacyFamilyMap", "FamilyMember", "FamilyResidenceHistory", "PatientPhone", "PatientSusNumber", "PatientConditions", "PatientCID", "PatientBolsaFamilia", "PatientInsulinDependency", "PatientPregnancy", "PatientVaccineDose", "VisitBatch", "Visits", "VisitCareLine", "Note", "CareNotification", "TerritorialAssignment", "ImportHistory", "MigrationIssue", "FamilyRelationship", "PatientGlucoseMonitoring", "PatientStripPickup", "PatientInfectiousFollowUp", "MonthlySnapshot", "MonthlyMetricSnapshot", "MonthlyVisitSnapshot", "MonthlyDemographicSnapshot"];
     internal static readonly string[] Catalogs = ["CidSubcategory", "HealthConditionDefinition"];
     private static readonly Dictionary<string, string> Keys = new() { ["House"] = "CasaId", ["Family"] = "IdFamilia" };
     private static string Key(string table) => Keys.GetValueOrDefault(table, "Id");
@@ -65,6 +65,11 @@ internal static class UserBackupData
             foreach (var table in new[]{"PatientGlucoseMonitoring", "PatientStripPickup"})
                 if (!d.Tables.ContainsKey(table)) d.Tables[table] = [];
         if (d.SchemaVersion < 8 && !d.Tables.ContainsKey("PatientInfectiousFollowUp")) d.Tables["PatientInfectiousFollowUp"] = [];
+        if (d.SchemaVersion < 10)
+            foreach(var table in new[]{"MonthlySnapshot","MonthlyMetricSnapshot","MonthlyVisitSnapshot","MonthlyDemographicSnapshot"})
+                d.Tables.TryAdd(table, []);
+        if (d.SchemaVersion is 11 or 12)
+            foreach(var table in RemovedMapModule.Tables)d.Tables.Remove(table);
         if (d.Tables.Count != OwnedTables.Length + Catalogs.Length || OwnedTables.Concat(Catalogs).Any(t => !d.Tables.ContainsKey(t)) || d.Tables.Sum(t => t.Value.Count) > 200_000)
             throw new InvalidDataException("Inventário ou quantidade de registros inválida.");
         if (d.Tables["User"].Count != 1) throw new InvalidDataException("O backup deve conter exatamente um perfil.");
@@ -108,6 +113,21 @@ internal static class UserBackupData
                 if (table == "CareNotification") TransformNotification(row, (target, id) => ids[target].Contains(id) ? id : throw new InvalidDataException("Notificação contém referência externa."));
                 if (table == "ImportHistory") TransformReport(row, (target, id) => ids[target].Contains(id) ? id : throw new InvalidDataException("Relatório contém referência externa."));
             }
+        var snapshotMonths = new HashSet<(long Year,long Month)>();
+        foreach (var snapshot in d.Tables["MonthlySnapshot"])
+        {
+            var year=Number(snapshot,"Year");var month=Number(snapshot,"Month");var status=Number(snapshot,"Status");
+            if(year<1||year>9998||month<1||month>12||!snapshotMonths.Add((year,month))||status is not (0 or 1)||Number(snapshot,"SchemaVersion")!=1
+                || Number(snapshot,"CapturedAt")<=0 || Number(snapshot,"CapturedAt")>DateTime.MaxValue.Ticks
+                || (status==1&&Number(snapshot,"ClosedAt")<=0))
+                throw new InvalidDataException("Competência mensal inválida ou duplicada.");
+        }
+        foreach(var table in new[]{"MonthlyMetricSnapshot","MonthlyVisitSnapshot","MonthlyDemographicSnapshot"})
+            foreach(var row in d.Tables[table])
+                if(Number(row,"SnapshotId")<=0||Number(row,"Value")<0|| (table=="MonthlyMetricSnapshot"&&(Text(row,"MetricKey")==""||Text(row,"MetricGroup") is not ("general" or "health")||Number(row,"Denominator")<0))
+                    || (table=="MonthlyVisitSnapshot"&&Text(row,"CategoryKey")=="")
+                    || (table=="MonthlyDemographicSnapshot"&&(Text(row,"DimensionKey")==""||Text(row,"CategoryKey")=="")))
+                    throw new InvalidDataException("Agregado mensal inválido.");
         var people = d.Tables["Patient"].ToDictionary(r => checked((int)Number(r,"Id")), r => new Patient { Id=checked((int)Number(r,"Id")), UserId=checked((int)owner), Name=Text(r,"Name") });
         var links = d.Tables["FamilyRelationship"].Select(r => new FamilyRelationship {
             Id=checked((int)Number(r,"Id")), UserId=checked((int)Number(r,"UserId")), FromPatientId=checked((int)Number(r,"FromPatientId")), ToPatientId=checked((int)Number(r,"ToPatientId")),
@@ -121,6 +141,7 @@ internal static class UserBackupData
     // Patient.FamilyId and visits' FamilyId are LOCAL FAMILY NUMBERS, never FamilyRecord IDs.
     private static IEnumerable<(string Column, string Target)> References(string table)
     {
+        if (table is "MonthlyMetricSnapshot" or "MonthlyVisitSnapshot" or "MonthlyDemographicSnapshot") return [("SnapshotId", "MonthlySnapshot")];
         if (table == "FamilyRelationship") return [("FromPatientId", "Patient"), ("ToPatientId", "Patient")];
         if (table == "Patient") return [("HouseId", "House"), ("MotherPatientId", "Patient"), ("FatherPatientId", "Patient"), ("FamilyResponsiblePatientId", "Patient")];
         if (table == "Family") return [("IdPessoa", "Patient")];
@@ -130,7 +151,7 @@ internal static class UserBackupData
         if (table == "FamilyMember") return [("FamilyId", "FamilyRecord"), ("PatientId", "Patient")];
         if (table == "FamilyResidenceHistory") return [("FamilyId", "FamilyRecord"), ("HouseId", "House")];
         if (table == "VisitBatch") return [("HouseId", "House")];
-        if (table == "Visits") return [("PatientId", "Patient"), ("HouseId", "House"), ("BatchId", "VisitBatch")];
+        if (table == "Visits") return [("PatientId", "Patient"), ("HouseId", "House"), ("BatchId", "VisitBatch"), ("ImportHistoryId", "ImportHistory")];
         if (table == "VisitCareLine") return [("VisitId", "Visits")];
         if (table == "TerritorialAssignment") return [("HouseId", "House")];
         if (table == "PatientCID") return [("PatientId", "Patient"), ("CidId", "CidSubcategory")];
@@ -145,6 +166,10 @@ internal static class UserBackupData
         if (Text(row, "MetadataJson") != "") throw new InvalidDataException("Metadados de notificação ainda não classificados para backup.");
         var key = Text(row, "UniqueKey"); if (key == "") return;
         var parts = key.Split(':');
+        if (parts.Length == 2 && parts[0] == "note-reminder" && Text(row, "SourceRule") == "note-reminder"
+            && Guid.TryParseExact(parts[1], "N", out _))
+            return;
+
         if (parts.Length != 4 || parts[0] is not ("pregnancy" or "puerperium") || !long.TryParse(parts[2], out var patient) || !long.TryParse(parts[3], out var pregnancy))
             throw new InvalidDataException("Chave de notificação não reconhecida.");
         parts[2] = map("Patient", patient).ToString(System.Globalization.CultureInfo.InvariantCulture);

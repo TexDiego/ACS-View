@@ -10,6 +10,10 @@ public sealed class CareNotificationsPopupViewModel(
     IPatientService patientService,
     IPersonsInfoPopupService personsInfoPopupService) : BaseViewModel
 {
+    private bool isClosed;
+
+    internal void MarkClosed() => isClosed = true;
+
     public ObservableCollection<CareNotificationDto> Notifications { get; } = [];
     public bool HasNotifications => Notifications.Count > 0;
     public bool IsEmpty => !HasNotifications;
@@ -20,8 +24,9 @@ public sealed class CareNotificationsPopupViewModel(
 
     public async Task LoadAsync()
     {
-        await notificationService.RefreshPregnancyNotificationsAsync();
         var notifications = await notificationService.GetActiveAsync(10);
+
+        if (isClosed) return;
 
         Notifications.Clear();
         foreach (var notification in notifications)

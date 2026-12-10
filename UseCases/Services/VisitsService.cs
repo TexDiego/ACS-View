@@ -1,4 +1,4 @@
-﻿using ACS_View.Application.DTOs;
+using ACS_View.Application.DTOs;
 using ACS_View.Application.Interfaces;
 using ACS_View.Domain.Entities;
 using ACS_View.Domain.Entities.Health;
@@ -26,26 +26,9 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
     {
         var userId = currentUserContext.RequireCurrentUserId();
         await PurgeExpiredVisitsAsync(userId, DateTime.Today);
-        var start = new DateTime(month.Year, month.Month, 1);
-        var end = start.AddMonths(1);
-
-        return new VisitMonthlyOverviewDto
-        {
-            TotalVisits = await CountVisitsAsync(userId, start, end, null),
-            CompletedVisits = await CountVisitsAsync(userId, start, end, VisitStatus.Completed),
-            AbsentVisits = await CountVisitsAsync(userId, start, end, VisitStatus.Absent),
-            RefusedVisits = await CountVisitsAsync(userId, start, end, VisitStatus.Refused),
-            ChildVisits = await CountCareLineVisitsAsync(userId, start, end, VisitCareLineType.Child),
-            PregnancyPostpartumVisits =
-                await CountCareLineVisitsAsync(userId, start, end, VisitCareLineType.Pregnancy) +
-                await CountCareLineVisitsAsync(userId, start, end, VisitCareLineType.Postpartum),
-            HypertensionVisits = await CountCareLineVisitsAsync(userId, start, end, VisitCareLineType.Hypertension),
-            DiabetesVisits = await CountCareLineVisitsAsync(userId, start, end, VisitCareLineType.Diabetes),
-            ElderlyVisits = await CountCareLineVisitsAsync(userId, start, end, VisitCareLineType.Elderly),
-            BenefitVisits =
-                await CountCareLineVisitsAsync(userId, start, end, VisitCareLineType.BolsaFamilia) +
-                await CountCareLineVisitsAsync(userId, start, end, VisitCareLineType.Bpc)
-        };
+        VisitMonthlyOverviewDto result = new();
+        await _connection.RunInTransactionAsync(c => result = VisitMonthlyAggregation.Read(c,userId,month));
+        return result;
     }
 
     public async Task<List<VisitRecordFamilyGroupDto>> GetVisitRecordGroupsAsync(DateTime month, VisitStatus? status)
@@ -74,6 +57,8 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
                 v.VisitDate,
                 v.Status,
                 v.Notes,
+                v.Source,
+                COALESCE(v.TerritoryAtVisit,p.TerritoryStatus,0) AS TerritoryStatus,
                 CASE WHEN v.FamilyId <= 0 THEN 'Sem família vinculada'
                      ELSE COALESCE(NULLIF(TRIM(responsible.Name), ''), 'Família ' || v.FamilyId)
                 END AS FamilyName
@@ -127,6 +112,16 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
                     VisitDate = row.VisitDate,
                     Status = row.Status,
                     StatusText = GetStatusLabel(row.Status),
+                    OriginLabel = string.Join(" · ", new[]
+                    {
+                        row.Source == "Imported" ? "Importada" : "",
+                        row.TerritoryStatus switch
+                        {
+                            PatientTerritoryStatus.OutOfArea => "Fora de área",
+                            PatientTerritoryStatus.Unconfirmed => "Vínculo não confirmado",
+                            _ => ""
+                        }
+                    }.Where(label => label.Length > 0)),
                     CareLinesText = careLinesByVisit.TryGetValue(row.Id, out var careLines) ? careLines : string.Empty,
                     Notes = row.Notes ?? string.Empty
                 }).ToList()
@@ -215,7 +210,7 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
             .Replace(birthSql, $"COALESCE({birthSql},0)");
         var patients = await _connection.QueryAsync<Patient>(
             $"SELECT {patientProjection} FROM Patient WHERE UserId=?" +
-            (patientId.HasValue ? " AND Id=?" : " AND COALESCE(IsActive,1)=1"), args);
+            (patientId.HasValue ? " AND Id=?" : " AND COALESCE(IsActive,1)=1 AND TerritoryStatus=0"), args);
         var conditions = await _connection.QueryAsync<PatientConditions>("SELECT * FROM PatientConditions WHERE UserId=?" + predicate,args);
         var benefits = await _connection.QueryAsync<PatientBolsaFamilia>("SELECT * FROM PatientBolsaFamilia WHERE UserId=?" + predicate,args);
         var pregnancies = await _connection.QueryAsync<PatientPregnancy>($"SELECT {ACS_View.Infrastructure.Data.Migrations.LegacyDateSql.Projection<PatientPregnancy>()} FROM PatientPregnancy WHERE UserId=?" + predicate,args);
@@ -313,6 +308,7 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
 
         var userId = currentUserContext.RequireCurrentUserId();
         visit.UserId = userId;
+        visit.Source = "Manual";
         visit.VisitDate = visit.VisitDate == default ? visit.Date : visit.VisitDate;
         visit.Date = visit.Date == default ? visit.VisitDate : visit.Date;
         visit.Status = NormalizeStatus(visit.Status, visit.Description);
@@ -331,6 +327,7 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
                 .FirstOrDefaultAsync(item => item.UserId == userId && item.Id == visit.PatientId);
             if (patient is not null)
             {
+                visit.TerritoryAtVisit = patient.TerritoryStatus;
                 careLines=await GetCareLinesAsync(patient,visit.VisitDate);
             }
         }
@@ -346,9 +343,7 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
                     throw new InvalidOperationException("Pessoa ou perfil alterado; tente novamente.");
             }
             else EnsureNoDuplicateVisit(c,userId,visit.PatientId,visit.VisitDate);
-            c.Insert(visit);
-            foreach(var line in careLines.Distinct())
-                c.Insert(new VisitCareLine{UserId=userId,VisitId=visit.Id,CareLineType=line.ToString()});
+            InsertWithCareLines(c, visit, careLines);
         });
 
         DataChangeTracker.MarkVisitsChanged();
@@ -425,6 +420,8 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
                 HouseId = request.HouseId,
                 FamilyId = request.FamilyId,
                 BatchId = batch.Id,
+                Source = "Manual",
+                TerritoryAtVisit = patient.TerritoryStatus,
                 Date = visitDate,
                 VisitDate = visitDate,
                 Status = status,
@@ -434,9 +431,7 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
                 CreatedAt = DateTime.Now
             };
 
-            c.Insert(visit);
-            foreach(var line in snapshots[patient.Id].Distinct())
-                c.Insert(new VisitCareLine{UserId=userId,VisitId=visit.Id,CareLineType=line.ToString()});
+            InsertWithCareLines(c, visit, snapshots[patient.Id]);
           }
         });
 
@@ -526,9 +521,19 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
 
     private async Task<List<VisitCareLineType>> GetCareLinesAsync(Patient patient, DateTime referenceDate)
     {
-        var careLines = new List<VisitCareLineType>();
-
         var hasBirthDate=await _connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM Patient WHERE Id=? AND UserId=? AND BirthDate IS NOT NULL AND BirthDate<>0",patient.Id,patient.UserId)>0;
+        var conditions = await _connection.Table<PatientConditions>()
+            .Where(condition => condition.UserId == patient.UserId && condition.PatientId == patient.Id).ToListAsync();
+        var pregnancies = await _connection.QueryAsync<PatientPregnancy>($"SELECT {ACS_View.Infrastructure.Data.Migrations.LegacyDateSql.Projection<PatientPregnancy>()} FROM PatientPregnancy WHERE UserId=? AND PatientId=?", patient.UserId, patient.Id);
+        var hasBolsaFamilia = await _connection.Table<PatientBolsaFamilia>()
+            .Where(item => item.UserId == patient.UserId && item.PatientId == patient.Id).CountAsync() > 0;
+        return ResolveCareLines(patient, referenceDate, hasBirthDate, conditions, pregnancies, hasBolsaFamilia);
+    }
+
+    internal static List<VisitCareLineType> ResolveCareLines(Patient patient, DateTime referenceDate, bool hasBirthDate,
+        IEnumerable<PatientConditions> conditions, IEnumerable<PatientPregnancy> pregnancies, bool hasBolsaFamilia)
+    {
+        var careLines = new List<VisitCareLineType>();
         if (hasBirthDate && patient.BirthDate <= referenceDate.Date && patient.BirthDate > referenceDate.Date.AddYears(-2))
         {
             careLines.Add(VisitCareLineType.Child);
@@ -539,11 +544,9 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
             careLines.Add(VisitCareLineType.Elderly);
         }
 
-        var conditions = await _connection.Table<PatientConditions>()
-            .Where(condition => condition.UserId == patient.UserId && condition.PatientId == patient.Id)
-            .ToListAsync();
-
-        var pregnancyCareLine = await GetPregnancyCareLineAsync(patient, referenceDate);
+        var episodes = pregnancies.ToArray();
+        var pregnancyCareLine = GetPregnancyCareLine(episodes, referenceDate);
+        var hasPregnancyTimeline = episodes.Any(episode => episode.LastMenstrualPeriod.HasValue || episode.EndedAt.HasValue);
         if (pregnancyCareLine is not null)
         {
             careLines.Add(pregnancyCareLine.Value);
@@ -556,12 +559,12 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
 
             if (string.Equals(key, HealthConditionCatalog.Gestante, StringComparison.OrdinalIgnoreCase))
             {
-                if (pregnancyCareLine is null)
+                if (pregnancyCareLine is null && !hasPregnancyTimeline)
                 {
                     careLines.Add(VisitCareLineType.Pregnancy);
                 }
             }
-            else if (normalized.Contains("puerper", StringComparison.OrdinalIgnoreCase))
+            else if (!hasPregnancyTimeline && normalized.Contains("puerper", StringComparison.OrdinalIgnoreCase))
             {
                 careLines.Add(VisitCareLineType.Postpartum);
             }
@@ -575,16 +578,12 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
             }
         }
 
-        var hasBolsaFamilia = await _connection.Table<PatientBolsaFamilia>()
-            .Where(item => item.UserId == patient.UserId && item.PatientId == patient.Id)
-            .CountAsync() > 0;
-
         if (hasBolsaFamilia)
         {
             careLines.Add(VisitCareLineType.BolsaFamilia);
         }
 
-        if (careLines.Count == 0)
+        if (careLines.Count == 0 && !patient.HealthInformationUnknown)
         {
             careLines.Add(VisitCareLineType.NoVulnerability);
         }
@@ -592,30 +591,20 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
         return careLines.Distinct().ToList();
     }
 
-    private async Task<VisitCareLineType?> GetPregnancyCareLineAsync(Patient patient, DateTime referenceDate)
+    private static VisitCareLineType? GetPregnancyCareLine(IReadOnlyList<PatientPregnancy> pregnancies, DateTime referenceDate)
     {
-        var pregnancies = await _connection.QueryAsync<PatientPregnancy>($"SELECT {ACS_View.Infrastructure.Data.Migrations.LegacyDateSql.Projection<PatientPregnancy>()} FROM PatientPregnancy WHERE UserId=? AND PatientId=?",patient.UserId,patient.Id);
-
-        var pregnancy = pregnancies
-            .OrderByDescending(item => PregnancyCalculator.IsPuerperal(item, referenceDate))
-            .ThenByDescending(item => item.Status == PregnancyStatus.Active)
-            .ThenByDescending(item => item.CreatedAt)
-            .ThenByDescending(item => item.Id)
-            .FirstOrDefault();
-
-        if (pregnancy is null)
-        {
-            return null;
-        }
-
-        if (PregnancyCalculator.IsPuerperal(pregnancy, referenceDate))
-        {
+        var date = referenceDate.Date;
+        if (pregnancies.Any(episode => PregnancyCalculator.IsPuerperal(episode, date)))
             return VisitCareLineType.Postpartum;
-        }
 
-        return pregnancy.Status == PregnancyStatus.Active
-            ? VisitCareLineType.Pregnancy
-            : null;
+        if (pregnancies.Any(episode =>
+            (episode.Status == PregnancyStatus.Active &&
+                (!episode.LastMenstrualPeriod.HasValue || episode.LastMenstrualPeriod.Value.Date <= date)) ||
+            (episode.LastMenstrualPeriod.HasValue && episode.LastMenstrualPeriod.Value.Date <= date &&
+                episode.EndedAt.HasValue && date < episode.EndedAt.Value.Date)))
+            return VisitCareLineType.Pregnancy;
+
+        return null;
     }
 
     private async Task<string> GetAddressAsync(int userId, int houseId)
@@ -648,7 +637,14 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
         };
     }
 
-    private static string GetStatusLabel(string? status)
+    internal static void InsertWithCareLines(SQLiteConnection c, Visits visit, IEnumerable<VisitCareLineType> careLines)
+    {
+        c.Insert(visit);
+        foreach (var line in careLines)
+            c.Insert(new VisitCareLine { UserId = visit.UserId, VisitId = visit.Id, CareLineType = line.ToString() });
+    }
+
+    internal static string GetStatusLabel(string? status)
     {
         return status switch
         {
@@ -706,6 +702,8 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
         public DateTime VisitDate { get; set; }
         public string Status { get; set; } = string.Empty;
         public string? Notes { get; set; }
+        public string? Source { get; set; }
+        public PatientTerritoryStatus TerritoryStatus { get; set; }
         public string FamilyName { get; set; } = string.Empty;
     }
 

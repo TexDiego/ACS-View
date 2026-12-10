@@ -9,7 +9,7 @@ namespace ACS_View.Infrastructure.Data.Migrations;
 
 internal sealed class SchemaMigrator(SQLiteAsyncConnection database)
 {
-    public const int CurrentVersion = 9;
+    public const int CurrentVersion = 13;
     // Only invoked from startup before services may write. SQLite serializes each transaction.
     internal Action<int>? BeforeValidation { get; init; }
     public string? BackupPath { get; private set; }
@@ -31,7 +31,7 @@ internal sealed class SchemaMigrator(SQLiteAsyncConnection database)
             version=c.ExecuteScalar<int>("PRAGMA user_version");
             if(version>CurrentVersion)throw new InvalidOperationException("Banco de versão mais recente.");
             ValidateIntegrity(c);
-            var before = version<CurrentVersion ? Capture(c) : [];
+            var before = version<CurrentVersion ? Capture(c).Where(t=>!RemovedMapModule.Tables.Contains(t.Name)).ToList() : [];
             c.Execute("CREATE TABLE IF NOT EXISTS SchemaMigration (Version INTEGER PRIMARY KEY, Name TEXT NOT NULL, CompletedAt TEXT NOT NULL, PreservationDigest TEXT NOT NULL)");
             c.Execute("CREATE TABLE IF NOT EXISTS SchemaPreservation (MigrationVersion INTEGER NOT NULL, TableName TEXT NOT NULL, OriginalCount INTEGER NOT NULL, FinalCount INTEGER NOT NULL, OriginalColumns TEXT NOT NULL, OriginalDigest TEXT NOT NULL, PRIMARY KEY(MigrationVersion,TableName))");
             // A committed version must have a contiguous ledger. Rolled back attempts have neither.
@@ -56,6 +56,10 @@ internal sealed class SchemaMigrator(SQLiteAsyncConnection database)
                     case 7: GlucoseMonitoringSchema.Create(c); break;
                     case 8: InfectiousFollowUpSchema.Create(c); break;
                     case 9: InfectiousFollowUpSchema.AddImmunodeficiency(c); break;
+                    case 10: MonthlySnapshotSchema.Create(c); break;
+                    case 11: break; // Reserved: retired map module; never recreate its tables.
+                    case 12: AddVisitImportColumns(c); break;
+                    case 13: RemovedMapModule.RemoveSchema(c); break;
                 }
                 BeforeValidation?.Invoke(next);
                 ValidatePreservation(c, before);
@@ -64,7 +68,7 @@ internal sealed class SchemaMigrator(SQLiteAsyncConnection database)
                     c.Execute("INSERT INTO SchemaPreservation VALUES(?,?,?,?,?,?)",next,t.Name,t.Rows.Length,
                         c.ExecuteScalar<int>($"SELECT COUNT(*) FROM {Quote(t.Name)}"),string.Join(",",t.Columns),Digest([t]));
                 c.Execute("INSERT INTO SchemaMigration VALUES (?, ?, ?, ?)", next,
-                    new[] { "", "legacy-expand", "relational-expand", "relational-backfill", "sus-entity-backfill", "house-territory", "family-relationships", "glucose-monitoring", "infectious-follow-up", "immunodeficiency-follow-up" }[next],
+                    new[] { "", "legacy-expand", "relational-expand", "relational-backfill", "sus-entity-backfill", "house-territory", "family-relationships", "glucose-monitoring", "infectious-follow-up", "immunodeficiency-follow-up", "monthly-snapshots", "reserved-11", "visit-import", "remove-map-module" }[next],
                     DateTime.UtcNow.ToString("O"), Digest(before));
                 c.Execute($"PRAGMA user_version = {next}");
             }
@@ -126,6 +130,25 @@ internal sealed class SchemaMigrator(SQLiteAsyncConnection database)
             c.Execute($"UPDATE House SET {Quote(column.Name)}=(SELECT NULLIF(t.{column.Source},'') FROM TerritorialAssignment t WHERE t.HouseId=House.CasaId AND t.UserId=House.UserId AND t.ValidTo IS NULL) WHERE EXISTS (SELECT 1 FROM TerritorialAssignment t WHERE t.HouseId=House.CasaId AND t.UserId=House.UserId AND t.ValidTo IS NULL)");
         if (!string.IsNullOrEmpty(revisionTrigger)) c.Execute(revisionTrigger);
         c.Execute("CREATE INDEX IF NOT EXISTS IX_House_User_Active_Territory ON House(UserId,IsActive,SetorCensitario,NumeroQuadra)");
+    }
+
+    private static void AddVisitImportColumns(SQLiteConnection c)
+    {
+        foreach (var (table, column, definition) in new[]
+        {
+            ("Patient", "TerritoryStatus", "INTEGER NOT NULL DEFAULT 0"),
+            ("Patient", "SupplementalAddress", "TEXT NULL"),
+            ("Patient", "HealthInformationUnknown", "INTEGER NOT NULL DEFAULT 0"),
+            ("Visits", "Source", "TEXT NULL"),
+            ("Visits", "TerritoryAtVisit", "INTEGER NULL"),
+            ("Visits", "ImportHistoryId", "INTEGER NULL"),
+            ("ImportHistory", "ImportType", "TEXT NULL")
+        })
+            if (!c.GetTableInfo(table).Any(info => info.Name == column))
+                c.Execute($"ALTER TABLE {Quote(table)} ADD COLUMN {Quote(column)} {definition}");
+
+        c.Execute("CREATE INDEX IF NOT EXISTS IX_Visits_ImportReconciliation ON Visits(UserId,VisitDate,PatientId,Status)");
+        c.Execute("CREATE INDEX IF NOT EXISTS IX_Visits_ImportHistory ON Visits(UserId,ImportHistoryId)");
     }
 
     private static void ExpandLegacy(SQLiteConnection c)

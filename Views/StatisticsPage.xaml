@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui" xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml" xmlns:dto="clr-namespace:ACS_View.Application.DTOs" xmlns:vm="clr-namespace:ACS_View.ViewModels" xmlns:stats="clr-namespace:ACS_View.Views.StatisticsViews" x:Class="ACS_View.Views.StatisticsPage" x:DataType="vm:StatisticsViewModel" Title="Estatísticas" Style="{StaticResource PageBackground}">
+    <ContentPage.Resources><ResourceDictionary>
+        <DataTemplate x:Key="PopulationView"><stats:PopulationStatisticsView/></DataTemplate>
+        <DataTemplate x:Key="HealthView"><stats:HealthStatisticsView/></DataTemplate>
+        <DataTemplate x:Key="VisitView"><stats:VisitStatisticsView/></DataTemplate>
+    </ResourceDictionary></ContentPage.Resources>
+    <ScrollView><VerticalStackLayout Padding="{StaticResource PagePadding}" Spacing="12">
+        <Picker Title="Categoria" ItemsSource="{Binding Categories}" SelectedItem="{Binding Category}"/>
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+            <VerticalStackLayout><Label Text="Período em meses" Style="{StaticResource BodyMuted}"/><Picker ItemsSource="{Binding Periods}" SelectedItem="{Binding Period}"/></VerticalStackLayout>
+            <VerticalStackLayout Grid.Column="1"><Label Text="Competência de referência" Style="{StaticResource BodyMuted}"/><Picker ItemsSource="{Binding Months}" SelectedItem="{Binding ReferenceMonth}"/></VerticalStackLayout>
+        </Grid>
+        <Picker Title="Indicador para evolução (opcional)" ItemsSource="{Binding MetricOptions}" ItemDisplayBinding="{Binding Name, x:DataType=dto:HistoricalMetricOption}" SelectedItem="{Binding Metric}"/>
+        <Picker Title="Comparar com (opcional)" ItemsSource="{Binding ComparisonOptions}" ItemDisplayBinding="{Binding Name, x:DataType=dto:HistoricalMetricOption}" SelectedItem="{Binding Comparison}"/>
+        <ActivityIndicator IsRunning="{Binding IsLoading}" IsVisible="{Binding IsLoading}"/>
+        <Label Text="{Binding Summary}" Style="{StaticResource BodyMuted}"/>
+        <Button Text="Recarregar dados" Style="{StaticResource PrimaryOutlineButton}" Command="{Binding RetryCommand}"/>
+        <Label Text="Passe o mouse ou toque nos elementos do gráfico para consultar os valores." Style="{StaticResource BodyMuted}"/>
+        <ContentView x:Name="CategoryHost"/>
+    </VerticalStackLayout></ScrollView>
+</ContentPage>

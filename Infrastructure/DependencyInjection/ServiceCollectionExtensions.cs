@@ -51,6 +51,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IHouseService, HouseService>();
         services.AddSingleton<IVisitsService, VisitsService>();
         services.AddSingleton<IDashboardMetricsService, DashboardMetricsService>();
+        services.AddTransient<IDashboardMetricResolver, DashboardMetricResolver>();
+        services.AddSingleton<IMonthlySnapshotService, MonthlySnapshotService>();
+        services.AddSingleton<IStatisticsService, StatisticsService>();
+        services.AddSingleton<MonthlySnapshotCoordinator>();
         services.AddSingleton<IDashboardMetricPreferencesService, DashboardMetricPreferencesService>();
         services.AddSingleton<ISQLiteConditionsRepository, SQLiteConditionsRepository>();
         services.AddSingleton<ICidRepository, SQLiteCidRepository>();
@@ -120,6 +124,8 @@ public static class ServiceCollectionExtensions
     {
         services.AddTransient<AddRegisterViewModel>();
         services.AddTransient<ProfileViewModel>();
+        services.AddTransient<MonthlyConsolidationViewModel>();
+        services.AddTransient<StatisticsViewModel>();
         services.AddTransient<BackupViewModel>();
         services.AddTransient<AddHouseViewModel>();
         services.AddTransient<AllVisitsViewModel>();
@@ -155,6 +161,11 @@ public static class ServiceCollectionExtensions
         services.AddTransient<AddHouse>();
         services.AddTransient<AllVisits>();
         services.AddTransient<VisitRecordsPage>();
+        services.AddTransient<VisitImportService>();
+        services.AddTransient<VisitImportViewModel>();
+        services.AddTransient<ExternalVisitViewModel>();
+        services.AddTransient<VisitImportPage>();
+        services.AddTransient<ExternalVisitPage>();
         services.AddTransient<VisitSuggestionsPage>();
         services.AddTransient<LoginPage>();
         services.AddTransient<RegistrationPage>();
@@ -163,6 +174,8 @@ public static class ServiceCollectionExtensions
         services.AddTransient<FamiliesPage>();
         services.AddTransient<BolsaFamiliaPage>();
         services.AddTransient<Profile>();
+        services.AddTransient<MonthlyConsolidationPage>();
+        services.AddTransient<StatisticsPage>();
         services.AddTransient<BackupPage>();
         services.AddTransient<VaccinesPage>();
         services.AddTransient<ImportDataPage>();

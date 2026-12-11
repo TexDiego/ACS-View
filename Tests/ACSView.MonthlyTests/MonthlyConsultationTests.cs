@@ -88,6 +88,13 @@ internal static class MonthlyConsultationTests
             var preserved=(await snapshots.ReadAvailableAsync()).Single(x=>x.Snapshot.Id==frozen.Id);
             check(preserved.Visits.Single(v=>v.CategoryKey=="total").Value==5,
                 "import consultation: deleting original records never erases archived totals");
+            var externalFile = new VisitImportFile("external.xlsx", "", other.Id, DataChangeTracker.SessionVersion, 1, 1,
+                [Row(7, previous, VisitStatus.Completed, 1) with { Name = "Sem vínculo territorial" }], [], []);
+            var external = await importer.EvaluateAsync(externalFile, new Dictionary<int,int>(), true, default);
+            preserved = (await snapshots.ReadAvailableAsync()).Single(x => x.Snapshot.Id == frozen.Id);
+            check(external.Report.ExternalVisits == 1 && preserved.Visits.Single(v => v.CategoryKey == "total").Value == 5 &&
+                !preserved.VisitsUpdatedAfterClosing, "import consultation: external visits do not supplement archived productivity");
+            await c.InsertAsync(new Patient { UserId = other.Id, Name = p.Name, BirthDate = p.BirthDate, Sexo = p.Sexo });
             var newFile=new VisitImportFile("other.xlsx","",other.Id,DataChangeTracker.SessionVersion,1,2,
                 [Row(7,previous,VisitStatus.Completed,2)],[],[]);
             await importer.EvaluateAsync(newFile,new Dictionary<int,int>(),true,default);

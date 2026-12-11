@@ -64,6 +64,7 @@ namespace ACS_View.UseCases.Services
                 ApplicationsByDose = doses
                     .Where(dose => dose.IsApplied)
                     .ToDictionary(dose => dose.Definition.DoseKey, StringComparer.OrdinalIgnoreCase),
+                OverdueBatchDoses = BuildOverdueBatch(patient.BirthDate, doses, applicationRows, DateTime.Today),
                 Doses = doses
             };
         }
@@ -262,24 +263,75 @@ namespace ACS_View.UseCases.Services
         private static void ValidateBatchDate(SQLiteConnection connection, int userId, Patient patient,
             VaccineDoseDefinition definition, DateTime date, IReadOnlyDictionary<string, DateTime> batch)
         {
-            if (date.Date < VaccineStatusCalculator.GetRecommendedDate(patient.BirthDate, definition))
-                throw new InvalidOperationException("A data do lote é anterior à idade recomendada. Confira a dose individualmente.");
+            DateTime? FindPreviousDate(string key)
+            {
+                var previous = ReadDoseApplications(connection, userId, patient.Id, key).Where(row => row.IsApplied).ToList();
+                return previous.Count == 0 && batch.TryGetValue(key, out var batchDate)
+                    ? batchDate
+                    : (previous.Count == 1 ? previous[0].AppliedAt : null);
+            }
+
+            var minimum = GetBatchMinimumDate(patient.BirthDate, definition, FindPreviousDate);
+            if (!minimum.HasValue || date.Date < minimum.Value)
+                throw new InvalidOperationException(
+                    $"{definition.VaccineName} · {definition.DoseLabel}: confira a idade recomendada e o intervalo em relação às doses anteriores.");
+        }
+
+        private static List<PatientVaccineDoseDto> BuildOverdueBatch(
+            DateTime birthDate, IReadOnlyList<PatientVaccineDoseDto> doses,
+            IReadOnlyList<PatientVaccineDose> applications, DateTime today)
+        {
+            var recorded = applications.ToLookup(row => row.DoseKey, StringComparer.OrdinalIgnoreCase);
+            var planned = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            DateTime? FindPreviousDate(string key)
+            {
+                if (recorded.Contains(key))
+                    return recorded[key].Count() == 1 ? recorded[key].First().AppliedAt : null;
+
+                return planned.TryGetValue(key, out var date) ? date : null;
+            }
+
+            var batch = new List<PatientVaccineDoseDto>();
+            // The schedule lists prerequisites before their dependent doses by recommended age.
+            foreach (var dose in doses)
+            {
+                var definition = dose.Definition;
+                if (dose.IsApplied || VaccineStatusCalculator.Calculate(birthDate, today, definition, null) != VaccineStatus.Late)
+                    continue;
+
+                if (GetBatchMinimumDate(birthDate, definition, FindPreviousDate) is DateTime date && date <= today)
+                {
+                    planned.Add(definition.DoseKey, date);
+                    batch.Add(dose with { RecommendedDate = date, Status = VaccineStatus.Late });
+                }
+            }
+
+            return batch;
+        }
+
+        private static DateTime? GetBatchMinimumDate(DateTime birthDate, VaccineDoseDefinition definition,
+            Func<string, DateTime?> findPreviousDate)
+        {
+            var minimum = VaccineStatusCalculator.GetRecommendedDate(birthDate, definition);
             if (definition.PreviousDoseKey is string previousKey)
             {
-                var previous = ReadDoseApplications(connection, userId, patient.Id, previousKey).Where(row => row.IsApplied).ToList();
-                DateTime? previousDate = previous.Count == 1 ? previous[0].AppliedAt : null;
-                if (previous.Count == 0 && batch.TryGetValue(previousKey, out var batchDate)) previousDate = batchDate;
-                if (!previousDate.HasValue || date.Date < previousDate.Value.Date.AddMonths(definition.MinimumIntervalMonths).AddDays(definition.MinimumIntervalDays))
-                    throw new InvalidOperationException("Intervalo mínimo ou data da dose anterior não comprovados. Confira o esquema antes do registro em lote.");
+                if (findPreviousDate(previousKey) is not DateTime previous)
+                    return null;
+
+                var intervalDate = previous.Date.AddMonths(definition.MinimumIntervalMonths).AddDays(definition.MinimumIntervalDays);
+                if (intervalDate > minimum) minimum = intervalDate;
             }
+
             if (definition.DoseKey == VaccineDoseKeys.Penta3)
             {
-                var first = ReadDoseApplications(connection, userId, patient.Id, VaccineDoseKeys.Penta1).Where(row => row.IsApplied).ToList();
-                DateTime? firstDate = first.Count == 1 ? first[0].AppliedAt : null;
-                if (first.Count == 0 && batch.TryGetValue(VaccineDoseKeys.Penta1, out var batchDate)) firstDate = batchDate;
-                if (!firstDate.HasValue || date.Date < firstDate.Value.Date.AddMonths(4))
-                    throw new InvalidOperationException("Penta: conferir o intervalo mínimo de 4 meses entre a primeira e a terceira dose.");
+                if (findPreviousDate(VaccineDoseKeys.Penta1) is not DateTime first)
+                    return null;
+
+                var intervalDate = first.Date.AddMonths(4);
+                if (intervalDate > minimum) minimum = intervalDate;
             }
+
+            return minimum;
         }
 
         private static List<PatientVaccineDose> ReadDoseApplications(SQLiteConnection connection, int userId, int patientId, string doseKey)

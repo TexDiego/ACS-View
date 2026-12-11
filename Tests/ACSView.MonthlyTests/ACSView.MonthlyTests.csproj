@@ -34,6 +34,7 @@
     <Compile Include="../../UseCases/Services/DashboardMetricsService.cs" />
     <Compile Include="../../UseCases/Services/DashboardMetricResolver.cs" />
     <Compile Include="../../UseCases/Services/MonthlySnapshotService.cs" />
+    <Compile Include="../../UseCases/Services/MonthlySnapshotCoordinator.cs" />
     <Compile Include="../../UseCases/Services/MonthlyDemographicAggregation.cs" />
     <Compile Include="../../UseCases/Services/VisitMonthlyAggregation.cs" />
     <Compile Include="../../UseCases/Services/StatisticsService.cs" />

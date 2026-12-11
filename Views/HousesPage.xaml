@@ -90,6 +90,7 @@
             x:Name="HousesCollectionView"
             Grid.Row="2"
             ItemsSource="{Binding Houses}"
+            EmptyView="Nenhuma residência encontrada."
             ItemsUpdatingScrollMode="KeepScrollOffset"
             SelectionMode="None"
             VerticalScrollBarVisibility="{OnPlatform WinUI=Always, Default=Never}"

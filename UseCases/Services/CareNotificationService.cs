@@ -83,8 +83,8 @@ internal sealed class CareNotificationService(
                         Category = CareNotificationCategory.Pregnancy,
                         Type = CareNotificationType.PossibleBirth,
                         Priority = CareNotificationPriority.High,
-                        Title = "Verificar possível parto",
-                        Message = $"{patient.Name} tinha DPP em {pregnancy.ExpectedBirthDate:dd/MM/yyyy}. Confirme se houve parto e atualize a gestação.",
+                        Title = "DPP vencida",
+                        Message = $"{patient.Name} tinha DPP em {pregnancy.ExpectedBirthDate:dd/MM/yyyy}. Verifique a situação gestacional e atualize o cadastro se necessário.",
                         DueDate = pregnancy.ExpectedBirthDate,
                         UniqueKey = BuildKey("pregnancy", "possible-birth", pregnancy),
                         SourceRule = "pregnancy-possible-birth"

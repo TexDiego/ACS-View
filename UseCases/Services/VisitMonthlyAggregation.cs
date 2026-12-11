@@ -11,12 +11,12 @@ internal static class VisitMonthlyAggregation
         var start = new DateTime(month.Year, month.Month, 1); var end = start.AddMonths(1);
         object[] range = [userId,start,end,importedAfter.HasValue?importedAfter.Value:null!,importedAfter.HasValue?importedAfter.Value:null!];
         object[] completedRange = [..range,nameof(VisitStatus.Completed)];
-        var statuses = c.Query<CountRow>("SELECT Status AS Category, COUNT(*) AS Value FROM Visits WHERE UserId=? AND PatientId>0 AND VisitDate>=? AND VisitDate<? AND (? IS NULL OR ((Source='Imported' OR COALESCE(ImportHistoryId,0)>0) AND CreatedAt>?)) GROUP BY Status", range).ToDictionary(x => x.Category, x => x.Value);
-        var lines = c.Query<CountRow>("SELECT vc.CareLineType AS Category, COUNT(DISTINCT v.Id) AS Value FROM Visits v JOIN VisitCareLine vc ON vc.VisitId=v.Id AND vc.UserId=v.UserId WHERE v.UserId=? AND v.PatientId>0 AND v.VisitDate>=? AND v.VisitDate<? AND (? IS NULL OR ((v.Source='Imported' OR COALESCE(v.ImportHistoryId,0)>0) AND v.CreatedAt>?)) AND v.Status=? GROUP BY vc.CareLineType", completedRange).ToDictionary(x => x.Category, x => x.Value);
+        var statuses = c.Query<CountRow>("SELECT Status AS Category, COUNT(*) AS Value FROM Visits WHERE UserId=? AND PatientId>0 AND NOT (COALESCE(Source,'')='Imported' AND COALESCE(TerritoryAtVisit,0)<>0) AND VisitDate>=? AND VisitDate<? AND (? IS NULL OR ((Source='Imported' OR COALESCE(ImportHistoryId,0)>0) AND CreatedAt>?)) GROUP BY Status", range).ToDictionary(x => x.Category, x => x.Value);
+        var lines = c.Query<CountRow>("SELECT vc.CareLineType AS Category, COUNT(DISTINCT v.Id) AS Value FROM Visits v JOIN VisitCareLine vc ON vc.VisitId=v.Id AND vc.UserId=v.UserId WHERE v.UserId=? AND v.PatientId>0 AND NOT (COALESCE(v.Source,'')='Imported' AND COALESCE(v.TerritoryAtVisit,0)<>0) AND v.VisitDate>=? AND v.VisitDate<? AND (? IS NULL OR ((v.Source='Imported' OR COALESCE(v.ImportHistoryId,0)>0) AND v.CreatedAt>?)) AND v.Status=? GROUP BY vc.CareLineType", completedRange).ToDictionary(x => x.Category, x => x.Value);
         foreach (var line in Enum.GetNames<VisitCareLineType>()) lines.TryAdd(line, 0);
         // Existing overview cards historically include attempts. Preserve those fields;
         // the explicit CareLines map is completed evidence for monthly snapshots.
-        var attempts = c.Query<CountRow>("SELECT vc.CareLineType AS Category, COUNT(DISTINCT v.Id) AS Value FROM Visits v JOIN VisitCareLine vc ON vc.VisitId=v.Id AND vc.UserId=v.UserId WHERE v.UserId=? AND v.PatientId>0 AND v.VisitDate>=? AND v.VisitDate<? AND (? IS NULL OR ((v.Source='Imported' OR COALESCE(v.ImportHistoryId,0)>0) AND v.CreatedAt>?)) GROUP BY vc.CareLineType", range).ToDictionary(x => x.Category, x => x.Value);
+        var attempts = c.Query<CountRow>("SELECT vc.CareLineType AS Category, COUNT(DISTINCT v.Id) AS Value FROM Visits v JOIN VisitCareLine vc ON vc.VisitId=v.Id AND vc.UserId=v.UserId WHERE v.UserId=? AND v.PatientId>0 AND NOT (COALESCE(v.Source,'')='Imported' AND COALESCE(v.TerritoryAtVisit,0)<>0) AND v.VisitDate>=? AND v.VisitDate<? AND (? IS NULL OR ((v.Source='Imported' OR COALESCE(v.ImportHistoryId,0)>0) AND v.CreatedAt>?)) GROUP BY vc.CareLineType", range).ToDictionary(x => x.Category, x => x.Value);
         var visitsBySex = c.Query<CountRow>("""
             SELECT CASE LOWER(TRIM(p.Sexo))
                        WHEN 'feminino' THEN 'female'
@@ -25,7 +25,7 @@ internal static class VisitMonthlyAggregation
                        ELSE 'unknown'
                    END AS Category, COUNT(*) AS Value
             FROM Visits v LEFT JOIN Patient p ON p.Id=v.PatientId AND p.UserId=v.UserId
-            WHERE v.UserId=? AND v.PatientId>0 AND v.VisitDate>=? AND v.VisitDate<? AND (? IS NULL OR ((v.Source='Imported' OR COALESCE(v.ImportHistoryId,0)>0) AND v.CreatedAt>?))
+            WHERE v.UserId=? AND v.PatientId>0 AND NOT (COALESCE(v.Source,'')='Imported' AND COALESCE(v.TerritoryAtVisit,0)<>0) AND v.VisitDate>=? AND v.VisitDate<? AND (? IS NULL OR ((v.Source='Imported' OR COALESCE(v.ImportHistoryId,0)>0) AND v.CreatedAt>?))
             GROUP BY Category
             """, range).ToDictionary(x => x.Category, x => x.Value);
         foreach (var sex in new[] { "female", "male", "indeterminate", "unknown" })
@@ -46,7 +46,7 @@ internal static class VisitMonthlyAggregation
             BenefitVisits = attempts.GetValueOrDefault("BolsaFamilia") + attempts.GetValueOrDefault("Bpc"),
             CareLines = lines,
             OtherVisits = statuses.Where(x => x.Key is not ("Completed" or "Absent" or "Refused")).Sum(x => x.Value),
-            UnclassifiedVisits = c.ExecuteScalar<int>("SELECT COUNT(*) FROM Visits v WHERE v.UserId=? AND v.PatientId>0 AND v.VisitDate>=? AND v.VisitDate<? AND (? IS NULL OR ((v.Source='Imported' OR COALESCE(v.ImportHistoryId,0)>0) AND v.CreatedAt>?)) AND v.Status=? AND NOT EXISTS(SELECT 1 FROM VisitCareLine vc WHERE vc.VisitId=v.Id AND vc.UserId=v.UserId)", completedRange)
+            UnclassifiedVisits = c.ExecuteScalar<int>("SELECT COUNT(*) FROM Visits v WHERE v.UserId=? AND v.PatientId>0 AND NOT (COALESCE(v.Source,'')='Imported' AND COALESCE(v.TerritoryAtVisit,0)<>0) AND v.VisitDate>=? AND v.VisitDate<? AND (? IS NULL OR ((v.Source='Imported' OR COALESCE(v.ImportHistoryId,0)>0) AND v.CreatedAt>?)) AND v.Status=? AND NOT EXISTS(SELECT 1 FROM VisitCareLine vc WHERE vc.VisitId=v.Id AND vc.UserId=v.UserId)", completedRange)
         };
     }
     internal static Dictionary<string, int> Values(VisitMonthlyOverviewDto v)

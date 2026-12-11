@@ -13,6 +13,8 @@ namespace ACS_View.Domain.Entities
         public int FamilyId { get; set; }
         public string? Source { get; set; }
         public PatientTerritoryStatus? TerritoryAtVisit { get; set; }
+        public string? ExternalName { get; set; }
+        public string? ExternalIdentityKey { get; set; }
         public int? ImportHistoryId { get; set; }
         public int? BatchId { get; set; }
         public DateTime Date { get; set; }

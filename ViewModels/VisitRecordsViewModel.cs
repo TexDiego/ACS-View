@@ -170,17 +170,19 @@ public partial class VisitRecordsViewModel : BaseViewModel
         await NavigateToAsync("families", new Dictionary<string, object> { { "id", group.HouseId } });
     }
 
-    [RelayCommand]
+    private static bool CanOpenPerson(VisitRecordDto? visit) => visit is { PatientId: > 0 };
+
+    [RelayCommand(CanExecute = nameof(CanOpenPerson))]
     private async Task OpenPersonAsync(VisitRecordDto? visit)
     {
-        if (visit is null)
+        if (visit is not { PatientId: > 0 })
         {
             return;
         }
 
         try
         {
-            var patient = visit.PatientId > 0 ? await patientService.GetPatientById(visit.PatientId) : null;
+            var patient = await patientService.GetPatientById(visit.PatientId);
             if (patient is null)
             {
                 await snackbarService.ShowAsync("O cadastro da pessoa deste registro não foi encontrado.", SnackbarStyle.Error);

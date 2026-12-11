@@ -51,7 +51,8 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
             SELECT
                 v.Id,
                 v.PatientId,
-                COALESCE(NULLIF(TRIM(p.Name), ''), 'Paciente legado') AS PatientName,
+                CASE WHEN v.ExternalIdentityKey IS NOT NULL THEN COALESCE(NULLIF(TRIM(v.ExternalName), ''), 'Visita externa')
+                     ELSE COALESCE(NULLIF(TRIM(p.Name), ''), 'Paciente legado') END AS PatientName,
                 v.HouseId,
                 v.FamilyId,
                 v.VisitDate,
@@ -59,7 +60,8 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
                 v.Notes,
                 v.Source,
                 COALESCE(v.TerritoryAtVisit,p.TerritoryStatus,0) AS TerritoryStatus,
-                CASE WHEN v.FamilyId <= 0 THEN 'Sem família vinculada'
+                CASE WHEN v.ExternalIdentityKey IS NOT NULL THEN 'Fora de área'
+                     WHEN v.FamilyId <= 0 THEN 'Sem família vinculada'
                      ELSE COALESCE(NULLIF(TRIM(responsible.Name), ''), 'Família ' || v.FamilyId)
                 END AS FamilyName
             FROM Visits v

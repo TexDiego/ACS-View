@@ -9,7 +9,7 @@ namespace ACS_View.Infrastructure.Data.Migrations;
 
 internal sealed class SchemaMigrator(SQLiteAsyncConnection database)
 {
-    public const int CurrentVersion = 13;
+    public const int CurrentVersion = 15;
     // Only invoked from startup before services may write. SQLite serializes each transaction.
     internal Action<int>? BeforeValidation { get; init; }
     public string? BackupPath { get; private set; }
@@ -60,6 +60,8 @@ internal sealed class SchemaMigrator(SQLiteAsyncConnection database)
                     case 11: break; // Reserved: retired map module; never recreate its tables.
                     case 12: AddVisitImportColumns(c); break;
                     case 13: RemovedMapModule.RemoveSchema(c); break;
+                    case 14: AddExternalVisitIdentity(c); break;
+                    case 15: AddExternalVisitName(c); break;
                 }
                 BeforeValidation?.Invoke(next);
                 ValidatePreservation(c, before);
@@ -68,7 +70,7 @@ internal sealed class SchemaMigrator(SQLiteAsyncConnection database)
                     c.Execute("INSERT INTO SchemaPreservation VALUES(?,?,?,?,?,?)",next,t.Name,t.Rows.Length,
                         c.ExecuteScalar<int>($"SELECT COUNT(*) FROM {Quote(t.Name)}"),string.Join(",",t.Columns),Digest([t]));
                 c.Execute("INSERT INTO SchemaMigration VALUES (?, ?, ?, ?)", next,
-                    new[] { "", "legacy-expand", "relational-expand", "relational-backfill", "sus-entity-backfill", "house-territory", "family-relationships", "glucose-monitoring", "infectious-follow-up", "immunodeficiency-follow-up", "monthly-snapshots", "reserved-11", "visit-import", "remove-map-module" }[next],
+                    new[] { "", "legacy-expand", "relational-expand", "relational-backfill", "sus-entity-backfill", "house-territory", "family-relationships", "glucose-monitoring", "infectious-follow-up", "immunodeficiency-follow-up", "monthly-snapshots", "reserved-11", "visit-import", "remove-map-module", "external-visit-identity", "external-visit-name" }[next],
                     DateTime.UtcNow.ToString("O"), Digest(before));
                 c.Execute($"PRAGMA user_version = {next}");
             }
@@ -130,6 +132,18 @@ internal sealed class SchemaMigrator(SQLiteAsyncConnection database)
             c.Execute($"UPDATE House SET {Quote(column.Name)}=(SELECT NULLIF(t.{column.Source},'') FROM TerritorialAssignment t WHERE t.HouseId=House.CasaId AND t.UserId=House.UserId AND t.ValidTo IS NULL) WHERE EXISTS (SELECT 1 FROM TerritorialAssignment t WHERE t.HouseId=House.CasaId AND t.UserId=House.UserId AND t.ValidTo IS NULL)");
         if (!string.IsNullOrEmpty(revisionTrigger)) c.Execute(revisionTrigger);
         c.Execute("CREATE INDEX IF NOT EXISTS IX_House_User_Active_Territory ON House(UserId,IsActive,SetorCensitario,NumeroQuadra)");
+    }
+
+    private static void AddExternalVisitName(SQLiteConnection c)
+    {
+        if (!c.GetTableInfo("Visits").Any(column => column.Name == "ExternalName"))
+            c.Execute("ALTER TABLE Visits ADD COLUMN ExternalName TEXT NULL");
+    }
+
+    private static void AddExternalVisitIdentity(SQLiteConnection c)
+    {
+        if (!c.GetTableInfo("Visits").Any(column => column.Name == "ExternalIdentityKey"))
+            c.Execute("ALTER TABLE Visits ADD COLUMN ExternalIdentityKey TEXT NULL");
     }
 
     private static void AddVisitImportColumns(SQLiteConnection c)

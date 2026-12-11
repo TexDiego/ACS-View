@@ -136,6 +136,20 @@ await c.ExecuteAsync("UPDATE MonthlySnapshot SET DirtyVersion=DirtyVersion+1 WHE
 await raceService.CheckpointAsync();
 var raceHeader=await c.Table<MonthlySnapshot>().Where(x=>x.Status==SnapshotStatus.Provisional).FirstAsync();
 Check(raceHeader.DirtyVersion==raceHeader.CapturedVersion,"concurrent mutation is retried to consistent revision");
+// An import can finish another write on every capture attempt.
+var importWrites = 0;
+var importingMetrics = new MutatingMetrics(metrics, async () =>
+{
+    await c.InsertAsync(new Patient { UserId = account.Id, Name = $"Import row {++importWrites}" });
+}, repeat: true);
+await c.ExecuteAsync("UPDATE MonthlySnapshot SET DirtyVersion=DirtyVersion+1 WHERE Id=?", raceHeader.Id);
+await new MonthlySnapshotService(db, owner, importingMetrics, prefs, clock).CheckpointAsync();
+var deferred = await c.FindAsync<MonthlySnapshot>(raceHeader.Id);
+Check(importWrites >= 3 && deferred.CapturedVersion == raceHeader.CapturedVersion &&
+    deferred.DirtyVersion != deferred.CapturedVersion, "continuous import defers capture without discarding the last revision");
+await service.CheckpointAsync();
+var refreshed = await c.FindAsync<MonthlySnapshot>(raceHeader.Id);
+Check(refreshed.DirtyVersion == refreshed.CapturedVersion, "next checkpoint captures the finished import");
 var switched=new MutatingMetrics(metrics,()=>{owner.SetCurrentUser(other.Id);DataChangeTracker.MarkSessionChanged();return Task.CompletedTask;});
 await c.ExecuteAsync("UPDATE MonthlySnapshot SET DirtyVersion=DirtyVersion+1 WHERE Status=0");
 await Reject(()=>new MonthlySnapshotService(db,owner,switched,prefs,clock).CheckpointAsync(),"profile switch cancels pending persistence");
@@ -259,14 +273,39 @@ Check(await c.Table<MonthlySnapshot>().Where(x=>x.Year==2026&&x.Month==4).CountA
 await MonthlyConsultationTests.Run(Check,folder);
 ChartInteractionTests.Run(Check,sourceRoot);
 await HealthStatisticsSelectionTests.Run(Check);
+var captureStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+var releaseCapture = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+var nextCapture = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+var coordinatorCalls = 0;
+var progressStore = new HistoricalStore([])
+{
+    OnCheckpoint = async token =>
+    {
+        if (Interlocked.Increment(ref coordinatorCalls) == 1)
+        {
+            captureStarted.SetResult(token);
+            await releaseCapture.Task;
+            return;
+        }
+        nextCapture.TrySetResult();
+    }
+};
+new MonthlySnapshotCoordinator(progressStore, owner).Start();
+DataChangeTracker.MarkPatientsChanged();
+var activeCaptureToken = await captureStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+DataChangeTracker.MarkPatientsChanged();
+Check(!activeCaptureToken.IsCancellationRequested, "another imported patient does not cancel an active monthly capture");
+releaseCapture.SetResult();
+await nextCapture.Task.WaitAsync(TimeSpan.FromSeconds(5));
+Check(coordinatorCalls == 2, "another imported patient schedules a follow-up capture");
 Console.WriteLine($"{checks} monthly checks passed");
 await c.CloseAsync();
 sealed class Clock(DateTime now):TimeProvider {public DateTime Now=now;public override DateTimeOffset GetUtcNow()=>new(DateTime.SpecifyKind(Now,DateTimeKind.Utc));public override TimeZoneInfo LocalTimeZone=>TimeZoneInfo.Utc;}
 sealed class Config:IDashboardMetricPreferencesService {public DashboardMetricPreferencesDto Value=new();public Task<DashboardMetricPreferencesDto> GetAsync()=>Task.FromResult(Value);public Task SaveAsync(DashboardMetricPreferencesDto p){Value=p;return Task.CompletedTask;}}
 
-sealed class MutatingMetrics(IDashboardMetricsService inner,Func<Task> mutation):IDashboardMetricsService {
+sealed class MutatingMetrics(IDashboardMetricsService inner,Func<Task> mutation,bool repeat=false):IDashboardMetricsService {
     private bool pending=true;
-    public async Task<DashboardMetricsDto> GetMetricsAsync(DateTime? date=null){var result=await inner.GetMetricsAsync(date);if(pending){pending=false;await mutation();}return result;}
+    public async Task<DashboardMetricsDto> GetMetricsAsync(DateTime? date=null){var result=await inner.GetMetricsAsync(date);if(pending||repeat){pending=false;await mutation();}return result;}
     public Task<int> CountPatientsByFilterAsync(string key,DateTime? date=null)=>inner.CountPatientsByFilterAsync(key,date);
     public Task<List<DashboardCidsDTO>> GetCidMetricsAsync(IEnumerable<string>? codes=null)=>inner.GetCidMetricsAsync(codes);
     public Task<List<ConditionsDTO>> GetConditionsAsync()=>inner.GetConditionsAsync();

@@ -17,21 +17,27 @@
             <Button Text="Cancelar gravação" Command="{Binding ConfirmCancelCommand}" />
         </VerticalStackLayout>
         <Label Grid.Row="2" Text="{Binding Message}" />
-        <CollectionView Grid.Row="3" ItemsSource="{Binding Issues}" SelectedItem="{Binding SelectedIssue}" SelectionMode="Single">
+        <CollectionView x:Name="ReviewRows" Grid.Row="3" ItemsSource="{Binding Issues}"
+                        SelectionMode="Multiple" SelectionChanged="ReviewRowsSelectionChanged"
+                        IsVisible="{Binding HasPreview}">
+            <CollectionView.Header>
+                <Label Text="Selecione as linhas da mesma pessoa para vinculá-las juntas." Padding="8" />
+            </CollectionView.Header>
             <CollectionView.ItemTemplate>
                 <DataTemplate x:DataType="dto:VisitImportIssue">
                     <Label Text="{Binding Display}" Padding="8" LineBreakMode="WordWrap" />
                 </DataTemplate>
             </CollectionView.ItemTemplate>
         </CollectionView>
-        <SearchBar Grid.Row="4" Text="{Binding PatientSearch}" Placeholder="Localizar pessoa para revisar linha selecionada" IsVisible="{Binding HasPreview}" />
-        <Grid Grid.Row="5" ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasPreview}">
-            <Picker Title="Selecionar cadastro" ItemsSource="{Binding Candidates}" SelectedItem="{Binding SelectedPatient}">
+        <SearchBar Grid.Row="4" Text="{Binding PatientSearch}" Placeholder="Buscar cadastro por nome ou CNS" IsVisible="{Binding HasPreview}" />
+        <Grid Grid.Row="5" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasPreview}">
+            <Label Text="{Binding SelectedLinesLabel}" Grid.ColumnSpan="2" />
+            <Picker Grid.Row="1" Title="Selecionar cadastro" ItemsSource="{Binding Candidates}" SelectedItem="{Binding SelectedPatient}">
                 <Picker.ItemDisplayBinding>
                     <Binding Path="Name" x:DataType="entity:Patient" />
                 </Picker.ItemDisplayBinding>
             </Picker>
-            <Button Grid.Column="1" Text="Vincular linha" Command="{Binding ResolveCommand}" />
+            <Button Grid.Row="1" Grid.Column="1" Text="Vincular selecionadas" Command="{Binding ResolveCommand}" />
         </Grid>
     </Grid>
 </ContentPage>

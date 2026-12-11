@@ -114,7 +114,73 @@ internal static class ShellNavigationRegressionTests
         delayed = (Task)typeof(HousesPageViewModel).GetMethod("SearchHousesAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(housesVm, ["delayed"])!;
         await housesVm.ResetTabAsync(); await delayed;
         check(houseRequests.All(r => r.Search != "delayed"), "Houses reset cancels the pending search debounce");
+        await CheckDeletionRefillsLists(check);
     }
+    private static async Task CheckDeletionRefillsLists(Action<bool, string> check)
+    {
+        var patientIds = Enumerable.Range(1, 45).ToList();
+        var houseIds = Enumerable.Range(1, 45).ToList();
+        var patientService = Stub<IPatientService>((method, args) =>
+        {
+            switch (method.Name)
+            {
+                case nameof(IPatientService.DeletePatient):
+                    patientIds.Remove((int)args![0]!);
+                    DataChangeTracker.MarkPatientsChanged();
+                    return Task.CompletedTask;
+                case nameof(IPatientService.GetPatientsByHouseId):
+                    return Task.FromResult<List<ACS_View.Domain.Entities.Patient>?>(null);
+                case nameof(IPatientService.GetPatientListAsync):
+                    return Task.FromResult(new PagedResultDto<PatientListItemDto>
+                    {
+                        Items = patientIds.Skip((int)args![1]!).Take((int)args[2]!)
+                            .Select(id => new PatientListItemDto { Id = id }).ToArray(),
+                        TotalCount = patientIds.Count
+                    });
+                default:
+                    throw new InvalidOperationException(method.Name);
+            }
+        });
+        var houseService = Stub<IHouseService>((method, args) =>
+        {
+            if (method.Name == nameof(IHouseService.DeleteHouseAsync))
+            {
+                houseIds.Remove((int)args![0]!);
+                DataChangeTracker.MarkHousesChanged();
+                return Task.CompletedTask;
+            }
+
+            return Task.FromResult(new PagedResultDto<HouseListItemDto>
+            {
+                Items = houseIds.Skip((int)args![1]!).Take((int)args[2]!)
+                    .Select(id => new HouseListItemDto { CasaId = id }).ToArray(),
+                TotalCount = houseIds.Count
+            });
+        });
+
+        var patients = new RegistersViewModel(null!, patientService, null!, null!, null!);
+        var houses = new HousesPageViewModel(houseService, patientService, null!, null!);
+        await patients.LoadPatients();
+        await houses.LoadInitialHousesAsync();
+        var patientCollection = patients.Patients;
+        var houseCollection = houses.Houses;
+
+        for (var id = 1; id <= 35; id++)
+        {
+            BaseViewModel.Confirmations.Enqueue(true);
+            patients.DeleteCommand.Execute(id);
+            BaseViewModel.Confirmations.Enqueue(true);
+            houses.DeleteCommand.Execute(id);
+        }
+
+        check(ReferenceEquals(patientCollection, patients.Patients) &&
+            patients.Patients.Select(patient => patient.Id).SequenceEqual(Enumerable.Range(36, 10)) &&
+            patients.TotalRecords == 10, "Stationary People list refills after repeated deletions");
+        check(ReferenceEquals(houseCollection, houses.Houses) &&
+            houses.Houses.Select(house => house.CasaId).SequenceEqual(Enumerable.Range(36, 10)) &&
+            houses.TotalHouses == 10, "Stationary Houses list refills after repeated deletions");
+    }
+
     private static T Stub<T>(Func<MethodInfo, object?[]?, object?> handler) where T : class
     {
         var proxy = DispatchProxy.Create<T, ServiceProxy>(); ((ServiceProxy)(object)proxy).Handler = handler; return proxy;

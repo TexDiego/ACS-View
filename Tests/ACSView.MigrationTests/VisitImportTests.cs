@@ -64,7 +64,12 @@ internal static class VisitImportTests
 
             var file = await service.ReadAsync(workbook, "histórico.xlsx", default);
             var preview = await service.EvaluateAsync(file, new Dictionary<int,int>(), false, default);
-            check(preview.Report is { Rows: 16, Added: 7, Existing: 2, NewPatients: 1, OutsidePeriod: 1, Inconsistent: 8, RepeatedRows: 1 }, "Visit import: preview reconciles outcomes and validates quantities and dates");
+            check(preview.Report is { Rows: 16, Added: 7, Existing: 2, NewPatients: 0, ExternalVisits: 3, OutsidePeriod: 1, Inconsistent: 8, RepeatedRows: 1 }, "Visit import: preview reconciles outcomes and validates quantities and dates");
+            var batchLinks = preview.UnmatchedVisits.ToDictionary(issue => issue.Line, _ => person.Id);
+            var linkedPreview = await service.EvaluateAsync(file, batchLinks, false, default);
+            check(batchLinks.Count == 3 && linkedPreview.UnmatchedVisits.Count == 0 &&
+                linkedPreview.Report.ExternalVisits == 0 && linkedPreview.Report.AddedForExisting == 7,
+                "Visit import: multiple source rows can be linked to a single existing patient");
             check(preview.Report.ClosedMonths.Length == 1, "Visit import: closed month identified");
             check(await connection.Table<Visits>().CountAsync() == 3 && await connection.Table<ImportHistory>().CountAsync() == 0,
                 "Visit import: preview creates nothing");
@@ -103,18 +108,26 @@ internal static class VisitImportTests
                 stored.Count(v => v.PatientId == person.Id && v.Status == "Refused") == 1, "Visit import: required 3/2/1 example");
             check(stored.Where(v => v.Source == "Imported").All(v => v.VisitDate.TimeOfDay == TimeSpan.Zero &&
                 history.Any(h => h.Id == v.ImportHistoryId && h.ImportType == "Visits")), "Visit import: source traceability and date-only storage");
-            var newPatient = (await connection.Table<Patient>().Where(p => p.UserId == 1).ToListAsync()).Single(p => p.Id != person.Id);
-            check(newPatient.TerritoryStatus == PatientTerritoryStatus.Unconfirmed && newPatient.HealthInformationUnknown &&
-                newPatient.HouseId == -1 && newPatient.SusNumber == "123456789012346" && newPatient.SupplementalAddress == "Rua A",
-                "Visit import: one unconfirmed patient created from multiple rows");
+            var externalRows = stored.Where(v => v.PatientId == 0).ToArray();
+            check(await connection.Table<Patient>().CountAsync(p => p.UserId == 1) == 1 &&
+                externalRows.Length == 3 && externalRows.All(v => v.TerritoryAtVisit == PatientTerritoryStatus.OutOfArea &&
+                    v.ExternalIdentityKey != null && v.ExternalName == "Pessoa Nova" && v.Address == null) &&
+                externalRows.Select(v => v.ExternalIdentityKey).Distinct().Count() == 1,
+                "Visit import: external visits are recorded without creating a patient");
+            await connection.ExecuteAsync("UPDATE Visits SET ExternalName=NULL WHERE UserId=1 AND PatientId=0");
+            var nameRestored = await service.EvaluateAsync(file, new Dictionary<int,int>(), true, default);
+            check(nameRestored.Report.Added == 0 && (await visits.GetAllVisitsAsync()).Count(v => v.PatientId == 0 &&
+                v.ExternalName == "Pessoa Nova") == 3, "Visit import: reimport fills old external names without duplicating visits");
             var overview = await visits.GetMonthlyOverviewAsync(today);
             check(overview.CareLines.GetValueOrDefault("Hypertension") == 2 && overview.CareLines.GetValueOrDefault("Diabetes") == 2,
                 "Visit import: both chronic lines counted for completed imported visits");
-            check(await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM VisitCareLine l JOIN Visits v ON v.Id=l.VisitId WHERE v.PatientId=?", newPatient.Id) == 0,
+            check(await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM VisitCareLine l JOIN Visits v ON v.Id=l.VisitId WHERE v.PatientId=0") == 0,
                 "Visit import: unknown health has no inferred conditions");
             var summary = await visits.GetPatientVisitSummaryAsync(person.Id, today);
-            check(summary.LastCompletedVisit?.Date == today && (await visits.GetVisitSuggestionsAsync(today)).All(s => s.PatientId != newPatient.Id),
+            check(summary.LastCompletedVisit?.Date == today && (await visits.GetVisitSuggestionsAsync(today)).All(s => s.PatientId == person.Id),
                 "Visit import: imported evidence in patient history and unconfirmed patient excluded from suggestions");
+            check(overview.TotalVisits == 6 && overview.VisitsBySex.Values.Sum() == 6,
+                "Visit import: external imports stay out of general and demographic metrics");
             check(await connection.Table<MonthlyVisitSnapshot>().CountAsync() == 0, "Visit import: closed monthly snapshot untouched");
 
             foreach (var (reported, status, expected) in new[]
@@ -163,10 +176,12 @@ internal static class VisitImportTests
                 await connection.Table<PatientConditions>().CountAsync(c => c.PatientId == externalId) == 1 &&
                 (await visits.GetAllVisitsAsync()).Any(v => v.PatientId == externalId),
                 "Visit import: subsequent cadastral import promotes the same patient and preserves health and visits");
-            check((await visits.GetMonthlyOverviewAsync(today)).VisitsBySex.Values.Sum() == 9,
+            check((await visits.GetMonthlyOverviewAsync(today)).VisitsBySex.Values.Sum() == 7,
                 "Visit import: demographic visit counts include all outcomes and territorial classifications");
 
             var groups = await visits.GetVisitRecordGroupsAsync(today, null);
+            check(groups.SelectMany(g => g.Visits).Count(v => v.PatientId == 0 && v.PatientName == "Pessoa Nova" && v.OriginLabel.Contains("Fora de área")) == 2,
+                "Visit import: visits without a patient appear separately in monthly history");
             check(groups.SelectMany(g => g.Visits).Any(v => v.PatientId == externalId && v.OriginLabel == "Fora de área"),
                 "Visit import: historical external label survives territorial promotion");
 

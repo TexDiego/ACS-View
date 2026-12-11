@@ -11,9 +11,14 @@ namespace ACS_View.ViewModels {
 }
 internal sealed class HistoricalStore(List<MonthlySnapshotDto> data):IMonthlySnapshotService {
     public Func<Task<List<MonthlySnapshotDto>>>? OnRead;
+    public Func<CancellationToken, Task>? OnCheckpoint;
     public Task<List<MonthlySnapshotDto>> ReadClosedAsync(CancellationToken cancellationToken=default)=>OnRead?.Invoke()??Task.FromResult(data);
     public Task<List<MonthlySnapshotDto>> ReadAvailableAsync(CancellationToken cancellationToken=default)=>ReadClosedAsync(cancellationToken);
-    public Task<MonthlyClosingResult> CheckpointAsync(bool authenticatedLogin=false,CancellationToken cancellationToken=default)=>Task.FromResult(new MonthlyClosingResult([]));
+    public async Task<MonthlyClosingResult> CheckpointAsync(bool authenticatedLogin=false,CancellationToken cancellationToken=default)
+    {
+        if (OnCheckpoint != null) await OnCheckpoint(cancellationToken);
+        return new MonthlyClosingResult([]);
+    }
     public Task MarkViewedAsync(int snapshotId)=>Task.CompletedTask;
     public Task MarkNotificationShownAsync(int snapshotId)=>Task.CompletedTask;
 }

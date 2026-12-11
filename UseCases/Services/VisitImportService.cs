@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using ACS_View.Application.DTOs;
@@ -133,10 +135,10 @@ public sealed class VisitImportService(IDatabaseService database, ICurrentUserCo
     {
         await database.InitializeAsync();
         VisitImportPreview? result = null;
-        await database.Connection.RunInTransactionAsync(c => result = Evaluate(c, file, resolutions, persist, ct));
-        if (persist && result!.Report.Added > 0)
+        var namesUpdated = false;
+        await database.Connection.RunInTransactionAsync(c => result = Evaluate(c, file, resolutions, persist, ct, out namesUpdated));
+        if (persist && (result!.Report.Added > 0 || namesUpdated))
         {
-            if (result.Report.NewPatients > 0) DataChangeTracker.MarkPatientsChanged();
             DataChangeTracker.MarkVisitsChanged();
         }
         return result!;
@@ -149,8 +151,9 @@ public sealed class VisitImportService(IDatabaseService database, ICurrentUserCo
     }
 
     private VisitImportPreview Evaluate(SQLiteConnection c, VisitImportFile file, IReadOnlyDictionary<int, int> resolutions,
-        bool persist, CancellationToken ct)
+        bool persist, CancellationToken ct, out bool namesUpdated)
     {
+        namesUpdated = false;
         CheckSession(file, ct);
         var owner = file.Owner;
         var today = DateTime.Today;
@@ -160,6 +163,7 @@ public sealed class VisitImportService(IDatabaseService database, ICurrentUserCo
         var byCns = patients.SelectMany(p => p.SusNumbers.Select(n => (n, p))).ToLookup(x => x.n, x => x.p);
         var byIdentity = patients.Where(p => p.BirthDate != default).ToLookup(p => (IdentityName(p.Name), p.BirthDate.Date));
         var issues = file.Issues.ToList();
+        var unmatched = new List<VisitImportIssue>();
         var eligible = file.Rows.Where(r => r.Date >= cutoff && r.Date <= today).ToArray();
         var sourceCns = eligible.Where(r => r.Cns != "" && r.Birth.HasValue && r.Name.Length > 0)
             .ToLookup(r => r.Cns, r => (IdentityName(r.Name), r.Birth!.Value));
@@ -168,8 +172,7 @@ public sealed class VisitImportService(IDatabaseService database, ICurrentUserCo
         var outside = file.Rows.Count(r => r.Date < cutoff);
         issues.AddRange(file.Rows.Where(r => r.Date > today).Select(r => new VisitImportIssue(r.Line, "Data futura.")));
 
-        var provisional = new Dictionary<(string Cns, string Name, DateTime Birth), Patient>();
-        var groups = new Dictionary<(Patient Patient, DateTime Date, VisitStatus Outcome), (int Quantity, string Address)>();
+        var groups = new Dictionary<(Patient? Patient, string? ExternalKey, DateTime Date, VisitStatus Outcome), (int Quantity, string Address, string? ExternalName)>();
         foreach (var row in eligible)
         {
             ct.ThrowIfCancellationRequested();
@@ -194,50 +197,56 @@ public sealed class VisitImportService(IDatabaseService database, ICurrentUserCo
                     continue;
                 }
             }
-            else if (conflict || (patient == null && (name.Length == 0 || !row.Birth.HasValue)))
+            else if (conflict || (patient == null && cns.Length == 0 && (name.Length == 0 || !row.Birth.HasValue)))
             {
                 issues.Add(new(row.Line, $"{row.Name} · {row.Date:dd/MM/yyyy} · Identidade divergente ou insuficiente. Selecione um cadastro para revisar.", candidates.Select(p => p.Id).ToArray()));
                 continue;
             }
 
-            if (patient == null)
+            string? externalKey = null;
+            if (patient == null || patient.IsNonTerritorial)
             {
-                var key = (cns, name, identity.Item2);
-                if (!provisional.TryGetValue(key, out patient))
-                {
-                    patient = new Patient
-                    {
-                        UserId = owner, Name = row.Name, SearchName = SearchTextNormalizer.Normalize(row.Name),
-                        SusNumber = cns, BirthDate = identity.Item2, Sexo = row.Sex,
-                        TerritoryStatus = PatientTerritoryStatus.Unconfirmed, HealthInformationUnknown = true, SupplementalAddress = row.Address
-                    };
-                    provisional.Add(key, patient);
-                }
+                var registeredCns = patient?.PrimarySusNumber;
+                var identityCns = string.IsNullOrEmpty(registeredCns) ? cns : registeredCns;
+                var evidence = identityCns.Length > 0
+                    ? $"CNS:{identityCns}"
+                    : FormattableString.Invariant($"Nascimento:{patient?.BirthDate.Date ?? identity.Item2:yyyy-MM-dd}|{IdentityName(patient?.Name ?? name)}");
+                externalKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(evidence)));
             }
-            var group = (patient, row.Date, row.Outcome);
+            if (patient == null)
+                unmatched.Add(new(row.Line, $"{row.Name} · {row.Date:dd/MM/yyyy} · {VisitsService.GetStatusLabel(row.Outcome.ToString())} · Externa sem vínculo", []));
+            var group = (patient, externalKey, row.Date, row.Outcome);
             var previous = groups.GetValueOrDefault(group);
-            groups[group] = (previous.Quantity + row.Quantity, string.IsNullOrWhiteSpace(previous.Address) ? row.Address : previous.Address);
+            var externalName = externalKey != null && !string.IsNullOrWhiteSpace(row.Name) ? row.Name.Trim() : null;
+            groups[group] = (previous.Quantity + row.Quantity,
+                string.IsNullOrWhiteSpace(previous.Address) ? row.Address : previous.Address,
+                previous.ExternalName ?? externalName);
         }
 
-        var existing = c.Query<Visits>("SELECT PatientId,VisitDate,Status FROM Visits WHERE UserId=? AND PatientId>0 AND VisitDate>=? AND VisitDate<?",
+        var existing = c.Query<Visits>("SELECT PatientId,ExternalIdentityKey,VisitDate,Status FROM Visits WHERE UserId=? AND (PatientId>0 OR ExternalIdentityKey IS NOT NULL) AND VisitDate>=? AND VisitDate<?",
                 owner, cutoff, today.AddDays(1))
-            .GroupBy(v => (v.PatientId, v.VisitDate.Date, v.Status))
+            .GroupBy(v => (v.PatientId, v.ExternalIdentityKey, v.VisitDate.Date, v.Status))
             .ToDictionary(g => g.Key, g => g.Count());
         var additions = groups.Select(g =>
         {
-            var (patient, date, outcome) = g.Key;
-            var matched = Math.Min(g.Value.Quantity, existing.GetValueOrDefault((patient.Id, date, outcome.ToString())));
-            return (Patient: patient, Date: date, Outcome: outcome, Missing: g.Value.Quantity - matched, Matched: matched, g.Value.Address);
+            var (patient, externalKey, date, outcome) = g.Key;
+            var status = outcome.ToString();
+            var linkedCount = existing.GetValueOrDefault((patient?.Id ?? 0, null, date, status));
+            var externalCount = externalKey == null ? 0 : existing.GetValueOrDefault((0, externalKey, date, status));
+            var matched = Math.Min(g.Value.Quantity, linkedCount + externalCount);
+            return (Patient: patient, ExternalKey: externalKey, Date: date, Outcome: outcome,
+                Missing: g.Value.Quantity - matched, Matched: matched, g.Value.Address, g.Value.ExternalName);
         }).ToArray();
         var closedDates = c.Table<MonthlySnapshot>().Where(s => s.UserId == owner && s.Status == SnapshotStatus.Closed)
             .ToList().Select(s => (s.Year, s.Month)).ToHashSet();
-        var impacted = additions.Where(g => g.Missing > 0).Select(g => (g.Date.Year, g.Date.Month)).Distinct()
+        var impacted = additions.Where(g => g.Missing > 0 && g.ExternalKey == null).Select(g => (g.Date.Year, g.Date.Month)).Distinct()
             .Where(closedDates.Contains).Order().Select(d => $"{d.Month:D2}/{d.Year}").ToArray();
         var report = new VisitImportReport(file.RowCount, file.Represented, additions.Sum(g => g.Missing),
-            additions.Sum(g => g.Matched), provisional.Count, outside, issues.Count, file.RepeatedLines.Length, impacted)
+            additions.Sum(g => g.Matched), 0, outside, issues.Count, file.RepeatedLines.Length, impacted)
         {
-            ExistingPatients = additions.Select(g => g.Patient.Id).Where(id => id > 0).Distinct().Count(),
-            AddedForExisting = additions.Where(g => g.Patient.Id > 0).Sum(g => g.Missing),
+            ExistingPatients = additions.Where(g => g.ExternalKey == null).Select(g => g.Patient!.Id).Distinct().Count(),
+            AddedForExisting = additions.Where(g => g.ExternalKey == null).Sum(g => g.Missing),
+            ExternalVisits = additions.Where(g => g.ExternalKey != null).Sum(g => g.Missing),
             VisitsOutsidePeriod = file.Rows.Where(r => r.Date < cutoff).Sum(r => r.Quantity),
             PendingReview = issues.Count(i => i.Candidates != null)
         };
@@ -249,36 +258,42 @@ public sealed class VisitImportService(IDatabaseService database, ICurrentUserCo
                 FinishedAt = DateTimeOffset.Now.ToString("O"), Status = "Visitas · Concluída", ReportJson = JsonSerializer.Serialize(report)
             };
             c.Insert(history);
-            foreach (var patient in provisional.Values)
+            foreach (var group in additions.Where(g => g.Matched > 0 && g.ExternalName != null))
             {
                 CheckSession(file, ct);
-                c.Insert(patient);
-                RelationalStore.SyncPatient(c, patient);
+                var updated = c.Execute("""
+                    UPDATE Visits SET ExternalName=?
+                    WHERE UserId=? AND PatientId=0 AND ExternalIdentityKey=? AND Status=?
+                      AND VisitDate>=? AND VisitDate<? AND NULLIF(TRIM(ExternalName),'') IS NULL
+                    """, group.ExternalName, owner, group.ExternalKey, group.Outcome.ToString(), group.Date, group.Date.AddDays(1));
+                namesUpdated |= updated > 0;
             }
             var conditions = c.Table<PatientConditions>().Where(p => p.UserId == owner).ToList().ToLookup(p => p.PatientId);
             var pregnancies = c.Query<PatientPregnancy>($"SELECT {LegacyDateSql.Projection<PatientPregnancy>()} FROM PatientPregnancy WHERE UserId=?", owner).ToLookup(p => p.PatientId);
             var benefits = c.Table<PatientBolsaFamilia>().Where(p => p.UserId == owner).ToList().Select(p => p.PatientId).ToHashSet();
             foreach (var group in additions.Where(g => g.Missing > 0))
             {
-                var patient = group.Patient;
-                var lines = VisitsService.ResolveCareLines(patient, group.Date, patient.BirthDate != default,
+                var patient = group.ExternalKey == null ? group.Patient : null;
+                var lines = patient == null ? [] : VisitsService.ResolveCareLines(patient, group.Date, patient.BirthDate != default,
                     conditions[patient.Id], pregnancies[patient.Id], benefits.Contains(patient.Id));
                 for (var index = 0; index < group.Missing; index++)
                 {
                     CheckSession(file, ct);
                     VisitsService.InsertWithCareLines(c, new Visits
                     {
-                        UserId = owner, PatientId = patient.Id, HouseId = patient.HouseId, FamilyId = patient.FamilyId,
+                        UserId = owner, PatientId = patient?.Id ?? 0, HouseId = patient?.HouseId ?? -1, FamilyId = patient?.FamilyId ?? -1,
                         Date = group.Date, VisitDate = group.Date, Status = group.Outcome.ToString(),
-                        Description = VisitsService.GetStatusLabel(group.Outcome.ToString()), Address = group.Address,
+                        Description = VisitsService.GetStatusLabel(group.Outcome.ToString()), Address = patient == null ? null : group.Address,
                         CreatedAt = DateTime.Now, Source = "Imported", ImportHistoryId = history.Id,
-                        TerritoryAtVisit = patient.TerritoryStatus
+                        TerritoryAtVisit = patient?.TerritoryStatus ?? PatientTerritoryStatus.OutOfArea,
+                        ExternalName = group.ExternalName,
+                        ExternalIdentityKey = group.ExternalKey
                     }, lines);
                 }
             }
         }
         CheckSession(file, ct);
-        return new(report, issues.OrderBy(i => i.Line).ToArray());
+        return new(report, issues.OrderBy(i => i.Line).ToArray(), unmatched);
     }
 
     internal async Task<List<Patient>> GetPatientsAsync(int owner, int session)

@@ -6,5 +6,6 @@ public sealed class PatientVaccineScheduleDto
     public DateTime BirthDate { get; init; }
     public bool IsPregnant { get; init; }
     public IReadOnlyDictionary<string, PatientVaccineDoseDto> ApplicationsByDose { get; init; } = new Dictionary<string, PatientVaccineDoseDto>();
+    public IReadOnlyList<PatientVaccineDoseDto> OverdueBatchDoses { get; init; } = [];
     public IReadOnlyList<PatientVaccineDoseDto> Doses { get; init; } = [];
 }

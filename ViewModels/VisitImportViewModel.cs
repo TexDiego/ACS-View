@@ -16,7 +16,8 @@ public partial class VisitImportViewModel(VisitImportService service) : Observab
     [ObservableProperty] private bool hasPreview;
     [ObservableProperty] private string message = "";
     [ObservableProperty] private IReadOnlyList<VisitImportIssue> issues = [];
-    [ObservableProperty] private VisitImportIssue? selectedIssue;
+    private VisitImportIssue[] selectedLines = [];
+    [ObservableProperty] private string selectedLinesLabel = "Nenhuma linha selecionada";
     [ObservableProperty] private IReadOnlyList<Patient> candidates = [];
     [ObservableProperty] private Patient? selectedPatient;
     [ObservableProperty] private string patientSearch = "";
@@ -49,30 +50,37 @@ public partial class VisitImportViewModel(VisitImportService service) : Observab
         });
     }
 
-    partial void OnSelectedIssueChanged(VisitImportIssue? value) => RefreshCandidates();
+    internal void UpdateSelection(IEnumerable<object> selection)
+    {
+        selectedLines = selection.OfType<VisitImportIssue>().Where(issue => issue.Candidates != null).ToArray();
+        SelectedLinesLabel = $"{selectedLines.Length} linhas selecionadas para vínculo";
+        RefreshCandidates();
+    }
     partial void OnPatientSearchChanged(string value) => RefreshCandidates();
 
     private void RefreshCandidates()
     {
-        SelectedPatient = null;
-        var ids = SelectedIssue?.Candidates;
-        if (ids == null) { Candidates = []; return; }
+        var previous = SelectedPatient;
+        var ids = selectedLines.SelectMany(issue => issue.Candidates!).ToHashSet();
         var search = VisitImportService.IdentityName(PatientSearch);
         Candidates = patients.Where(p => search.Length == 0 ? ids.Contains(p.Id) :
                 VisitImportService.IdentityName(p.Name).Contains(search) || p.SusNumbers.Any(n => n.Contains(search)))
             .OrderBy(p => p.Name).Take(100).ToArray();
+        SelectedPatient = previous != null && Candidates.Contains(previous) ? previous : null;
     }
 
     [RelayCommand]
     private async Task ResolveAsync()
     {
-        if (SelectedIssue?.Candidates == null || SelectedPatient == null) return;
-        var issue = SelectedIssue;
+        var lines = selectedLines.Select(issue => issue.Line).Distinct().ToArray();
         var patient = SelectedPatient;
-        if (!await Shell.Current.DisplayAlertAsync("Vincular visita", $"Associar a linha {issue.Line} a {patient.Name}, nascimento {patient.BirthDate:dd/MM/yyyy}?", "Vincular", "Voltar")) return;
+        if (lines.Length == 0 || patient == null || !HasPreview) return;
         await RunAsync(async () =>
         {
-            resolutions[issue.Line] = patient.Id;
+            if (!await Shell.Current.DisplayAlertAsync("Vincular visitas",
+                $"Associar {lines.Length} linha(s) a {patient.Name}, nascimento {patient.BirthDate:dd/MM/yyyy}? Confirme que todas são da mesma pessoa.",
+                "Vincular", "Voltar")) return;
+            foreach (var line in lines) resolutions[line] = patient.Id;
             await RefreshAsync(default);
         });
     }
@@ -81,9 +89,12 @@ public partial class VisitImportViewModel(VisitImportService service) : Observab
     {
         var preview = await service.EvaluateAsync(file!, resolutions, false, ct);
         Message = file!.Name + "\n" + preview.Report.FormatSummary(false);
-        SelectedIssue = null;
-        Issues = preview.Issues.Concat(file.RepeatedLines.Select(line => new VisitImportIssue(line, "Linha idêntica a outra na planilha. Confira o arquivo de origem.")))
-            .OrderBy(i => i.Line).ToArray();
+        UpdateSelection([]);
+        var names = file.Rows.ToDictionary(row => row.Line, row => VisitImportService.IdentityName(row.Name));
+        Issues = preview.Issues.Concat(preview.UnmatchedVisits)
+            .Concat(file.RepeatedLines.Select(line => new VisitImportIssue(line, "Linha idêntica a outra na planilha. Confira o arquivo de origem.")))
+            .OrderBy(issue => issue.Candidates == null).ThenBy(issue => names.GetValueOrDefault(issue.Line))
+            .ThenBy(issue => issue.Line).ToArray();
         HasPreview = true;
     }
 
@@ -93,10 +104,11 @@ public partial class VisitImportViewModel(VisitImportService service) : Observab
         if (!HasPreview || file == null) return;
         await RunAsync(async () =>
         {
-            if (!await Shell.Current.DisplayAlertAsync("Importar visitas", "Adicionar as visitas faltantes? Linhas fora do período ou sem resolução serão ignoradas.", "Importar", "Voltar")) return;
+            if (!await Shell.Current.DisplayAlertAsync("Importar visitas", "Adicionar as visitas faltantes? Visitas sem vínculo serão registradas como externas. Linhas inválidas, fora do período ou com conflito pendente serão ignoradas.", "Importar", "Voltar")) return;
             var result = await service.EvaluateAsync(file, resolutions, true, ct);
             HasPreview = false;
-            SelectedIssue = null;
+            UpdateSelection([]);
+            Issues = [];
             Message = "Importação concluída.\n" + result.Report.FormatSummary(true);
         });
     }

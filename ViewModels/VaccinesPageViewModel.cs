@@ -25,9 +25,10 @@ namespace ACS_View.ViewModels
         [ObservableProperty] private bool showOnlyLate;
         [ObservableProperty] private int appliedCount;
         [ObservableProperty] private int pendingCount;
+        [ObservableProperty] private int lateCount;
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(HasOverdueDoses))]
-        private int lateCount;
+        private IReadOnlyList<PatientVaccineDoseDto> overdueBatchDoses = [];
 
         public ObservableCollection<VaccineDoseCardViewModel> Doses { get; } = [];
         public ObservableCollection<VaccineDoseCardViewModel> FilteredDoses { get; } = [];
@@ -42,7 +43,7 @@ namespace ACS_View.ViewModels
 
         public string LateFilterText => ShowOnlyLate ? "Mostrar todas" : "Apenas atrasadas";
         public string ScheduleNotice => VaccineDoseCatalog.ScheduleNotice;
-        public bool HasOverdueDoses => LateCount > 0;
+        public bool HasOverdueDoses => OverdueBatchDoses.Count > 0;
 
         public VaccinesPageViewModel(IPatientService patientService, IVaccineService vaccineService, IPopupService popupService)
         {
@@ -77,6 +78,7 @@ namespace ACS_View.ViewModels
             HealthRecord = null;
             HasPatient = false;
             IsLoading = true;
+            OverdueBatchDoses = [];
             Doses.Clear();
             FilteredDoses.Clear();
             RefreshSummaries();
@@ -109,6 +111,7 @@ namespace ACS_View.ViewModels
                     return;
                 }
 
+                OverdueBatchDoses = schedule.OverdueBatchDoses;
                 HealthRecord = patient;
                 foreach (var dose in SortDoses(schedule.Doses))
                 {
@@ -143,8 +146,7 @@ namespace ACS_View.ViewModels
                 return;
             }
 
-            var overdueDoses = Doses.Where(card => card.Status == VaccineStatus.Late).Select(card => card.Dose);
-            var viewModel = new VaccineBatchViewModel(_vaccineService, patient, overdueDoses);
+            var viewModel = new VaccineBatchViewModel(_vaccineService, patient, SortDoses(OverdueBatchDoses));
             try
             {
                 _refreshOnReturn = true;

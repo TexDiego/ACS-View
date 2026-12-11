@@ -179,6 +179,7 @@
             Grid.Row="2"
             Margin="0"
             ItemsSource="{Binding Patients}"
+            EmptyView="Nenhum paciente encontrado."
             ItemsUpdatingScrollMode="KeepScrollOffset"
             SelectionMode="None"
             BackgroundColor="Transparent"

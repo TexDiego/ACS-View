@@ -252,12 +252,26 @@ namespace ACS_View.ViewModels
             {
                 if (sessionVersion != DataChangeTracker.SessionVersion) return;
 
+                var collection = Patients;
+                var loadVersion = _loadVersion;
+                PatientListItemDto? nextItem = null;
+                if (_hasMorePatients && collection.Any(record => record.Id == id))
+                {
+                    var nextPage = await _patientService.GetPatientListAsync(_lastLoadedSearch, Patients.Count, 1, _listFilter.Clone());
+                    nextItem = nextPage.Items.FirstOrDefault();
+                    if (sessionVersion != DataChangeTracker.SessionVersion) return;
+                }
+
                 var dataVersion = DataChangeTracker.PatientsVersion;
                 await _patientService.DeletePatient(id);
                 if (sessionVersion != DataChangeTracker.SessionVersion) return;
 
                 var item = Patients.FirstOrDefault(record => record.Id == id);
                 if (item is null) return;
+
+                // Append first so the collection never becomes empty while more records are available.
+                if (nextItem is not null && loadVersion == _loadVersion && ReferenceEquals(collection, Patients))
+                    Patients.Add(nextItem);
 
                 TotalRecords--;
                 _loadedPatientsCount = Patients.Count - 1;

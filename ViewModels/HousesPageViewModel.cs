@@ -206,6 +206,16 @@ namespace ACS_View.ViewModels
                 {
                     if (sessionVersion != DataChangeTracker.SessionVersion) return;
 
+                    var collection = Houses;
+                    var loadVersion = _loadVersion;
+                    HouseListItemDto? nextItem = null;
+                    if (_hasMoreHouses && collection.Any(record => record.CasaId == id))
+                    {
+                        var nextPage = await _houseService.GetHouseListAsync(_lastLoadedSearch, Houses.Count, 1, _lastLoadedFilterKey, _lastLoadedNumberFilter);
+                        nextItem = nextPage.Items.FirstOrDefault();
+                        if (sessionVersion != DataChangeTracker.SessionVersion) return;
+                    }
+
                     var people = await _patientService.GetPatientsByHouseId(id);
 
                     if (people != null)
@@ -225,6 +235,10 @@ namespace ACS_View.ViewModels
 
                     var item = Houses.FirstOrDefault(record => record.CasaId == id);
                     if (item is null) return;
+
+                    // Append first so the collection never becomes empty while more records are available.
+                    if (nextItem is not null && loadVersion == _loadVersion && ReferenceEquals(collection, Houses))
+                        Houses.Add(nextItem);
 
                     TotalHouses--;
                     _loadedHousesCount = Houses.Count - 1;

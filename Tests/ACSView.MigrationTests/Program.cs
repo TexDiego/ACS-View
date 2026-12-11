@@ -201,6 +201,29 @@ async Task VaccineBatchRegistration()
           dates.All(entry => schedule.ApplicationsByDose[entry.Key].ApplicationDate == entry.Value),
         "Vaccine batch records each dose with its own application date");
 
+    var child = new Patient { UserId = 1, Name = "Synthetic overdue series", BirthDate = today.AddMonths(-30) };
+    await connection.InsertAsync(child);
+    schedule = (await service.GetScheduleForPatientAsync(child.Id))!;
+    var seriesDates = schedule.OverdueBatchDoses.ToDictionary(dose => dose.Definition.DoseKey, dose => dose.RecommendedDate);
+    Check(schedule.Doses.Single(dose => dose.Definition.DoseKey == "Penta3").Status == VaccineStatus.RequiresAssessment &&
+          new[] { "Penta1", "Penta2", "Penta3", "VIP1", "VIP2", "VIP3", "VIP4" }.All(seriesDates.ContainsKey),
+        "Vaccine batch includes complete overdue series even when individual doses require their predecessors");
+    Check(!seriesDates.ContainsKey("VRH2") && !seriesDates.ContainsKey("VPC20-R"),
+        "Vaccine batch excludes expired and assessment-only doses");
+
+    var invalidDates = new Dictionary<string, DateTime>(seriesDates) { ["Penta2"] = seriesDates["Penta1"] };
+    await Reject(() => service.ApplyOverdueDosesAsync(child.Id, child.UserId, invalidDates),
+        "Vaccine batch rejects a dependent dose edited to violate its interval");
+    schedule = (await service.GetScheduleForPatientAsync(child.Id))!;
+    Check(schedule.ApplicationsByDose.Count == 0, "Invalid dates roll back the whole overdue series");
+
+    var reversedDates = seriesDates.Reverse().ToDictionary(entry => entry.Key, entry => entry.Value);
+    await service.ApplyOverdueDosesAsync(child.Id, child.UserId, reversedDates);
+    schedule = (await service.GetScheduleForPatientAsync(child.Id))!;
+    Check(schedule.ApplicationsByDose.Count == seriesDates.Count && schedule.OverdueBatchDoses.Count == 0 &&
+          seriesDates.All(entry => schedule.ApplicationsByDose[entry.Key].ApplicationDate == entry.Value),
+        "One batch saves all eligible overdue doses with their respective recommended dates in any input order");
+
     await connection.CloseAsync();
 }
 

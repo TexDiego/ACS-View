@@ -110,10 +110,10 @@ internal sealed class MonthlySnapshotService(IDatabaseService database, ICurrent
                     c.Update(current); saved = true;
                 });
                 if (saved) {completed=true;break;}
-                if (attempt == 2) throw new InvalidOperationException("Há alterações em andamento. A captura será tentada novamente.");
             }
             Verify(owner, session, cancellationToken);
-            if(!completed)throw new InvalidOperationException("A captura permanece pendente para nova tentativa.");
+            if (!completed)
+                System.Diagnostics.Debug.WriteLine("Captura mensal adiada por alterações em andamento.");
             var pending = await Db.Table<MonthlySnapshot>().Where(x => x.UserId == owner && x.Status == SnapshotStatus.Closed && x.NotificationShownAt == null).ToListAsync();
             return new(pending.OrderByDescending(x => x.Year * 12 + x.Month).ToList());
         }

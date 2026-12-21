@@ -83,6 +83,13 @@ internal sealed class StatisticsService : IStatisticsService
         }
         else
         {
+            var externalMonths = months.Select(h => h?.ExternalVisits).OfType<ExternalVisitTotalsDto>().ToList();
+            if (externalMonths.Count > 0)
+                Trend("Visitas externas por mês", [
+                    ("Realizadas", h => h?.ExternalVisits?.Completed),
+                    ("Ausentes", h => h?.ExternalVisits?.Absent),
+                    ("Recusadas", h => h?.ExternalVisits?.Refused)
+                ], "stacked", "Registros externos do último ano. O primeiro mês pode cobrir apenas parte da competência.");
             Trend("Resultados mensais", new[] { "Completed", "Absent", "Refused", "other" }.Select(k => (Label(k), (Func<MonthlySnapshotDto?, double?>)(h => Visit(h, k)))), "stacked");
             if (months.Any(h => Visit(h, "sex:female").HasValue))
                 Trend("Visitas por sexo", new[] { "female", "male", "indeterminate", "unknown" }
@@ -99,6 +106,8 @@ internal sealed class StatisticsService : IStatisticsService
             if (chosen.Count > 0) Trend("Evolução dos indicadores de visitas", chosen.Select(k => (Label(k!), (Func<MonthlySnapshotDto?, double?>)(h => Visit(h, k!)))));
             var sum = totals.Sum(x => x.Value ?? 0);
             var summary = $"{valid.Count}/{f.Months} competências com visitas. Média realizadas (meses encerrados): {N(mean)}; maior: {N(completed.Count > 0 ? completed.Max() : null)}; menor: {N(completed.Count > 0 ? completed.Min() : null)}. Realização: {N(Percent(totals[0].Value, sum))}%; ausência: {N(Percent(totals[1].Value, sum))}%; recusa: {N(Percent(totals[2].Value, sum))}%. Variação das realizadas frente ao mês anterior: {N(months.Count > 1 ? Variation(Visit(current, "Completed"), Visit(months[^2], "Completed")) : null)}%. Sem classificação histórica: {N(valid.Count > 0 ? valid.Sum(h => Visit(h, "unclassified") ?? 0) : null)}.";
+            if (externalMonths.Count > 0)
+                summary = $"Visitas externas no período — {externalMonths.Sum(v => v.Total)} no total, {externalMonths.Sum(v => v.Completed)} realizadas, {externalMonths.Sum(v => v.Absent)} ausentes e {externalMonths.Sum(v => v.Refused)} recusadas.\n" + summary;
             return Result(summary,valid.Count);
         }
         if (keys.Count > 0) charts.Add(new("Evolução dos indicadores selecionados", "line", keys.Select(key => new ChartSeriesDto(

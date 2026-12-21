@@ -9,7 +9,7 @@ namespace ACS_View.Infrastructure.Data.Migrations;
 
 internal sealed class SchemaMigrator(SQLiteAsyncConnection database)
 {
-    public const int CurrentVersion = 15;
+    public const int CurrentVersion = 17;
     // Only invoked from startup before services may write. SQLite serializes each transaction.
     internal Action<int>? BeforeValidation { get; init; }
     public string? BackupPath { get; private set; }
@@ -40,6 +40,7 @@ internal sealed class SchemaMigrator(SQLiteAsyncConnection database)
                 throw new InvalidOperationException("Registro de migrações inconsistente; restaure um snapshot validado.");
             if(version==CurrentVersion)
             {
+                EnsureFollowUpIndexes(c);
                 RelationalStore.ValidateProjection(c);
                 return;
             }
@@ -62,6 +63,11 @@ internal sealed class SchemaMigrator(SQLiteAsyncConnection database)
                     case 13: RemovedMapModule.RemoveSchema(c); break;
                     case 14: AddExternalVisitIdentity(c); break;
                     case 15: AddExternalVisitName(c); break;
+                    case 16:
+                        c.CreateTable<ExternalVisit>();
+                        c.Execute("CREATE INDEX IF NOT EXISTS IX_ExternalVisit_User_Date ON ExternalVisit(UserId,VisitDate)");
+                        break;
+                    case 17: c.CreateTable<ExternalVisit>(); break;
                 }
                 BeforeValidation?.Invoke(next);
                 ValidatePreservation(c, before);
@@ -70,13 +76,23 @@ internal sealed class SchemaMigrator(SQLiteAsyncConnection database)
                     c.Execute("INSERT INTO SchemaPreservation VALUES(?,?,?,?,?,?)",next,t.Name,t.Rows.Length,
                         c.ExecuteScalar<int>($"SELECT COUNT(*) FROM {Quote(t.Name)}"),string.Join(",",t.Columns),Digest([t]));
                 c.Execute("INSERT INTO SchemaMigration VALUES (?, ?, ?, ?)", next,
-                    new[] { "", "legacy-expand", "relational-expand", "relational-backfill", "sus-entity-backfill", "house-territory", "family-relationships", "glucose-monitoring", "infectious-follow-up", "immunodeficiency-follow-up", "monthly-snapshots", "reserved-11", "visit-import", "remove-map-module", "external-visit-identity", "external-visit-name" }[next],
+                    new[] { "", "legacy-expand", "relational-expand", "relational-backfill", "sus-entity-backfill", "house-territory", "family-relationships", "glucose-monitoring", "infectious-follow-up", "immunodeficiency-follow-up", "monthly-snapshots", "reserved-11", "visit-import", "remove-map-module", "external-visit-identity", "external-visit-name", "external-visits", "external-visit-import" }[next],
                     DateTime.UtcNow.ToString("O"), Digest(before));
                 c.Execute($"PRAGMA user_version = {next}");
             }
+            EnsureFollowUpIndexes(c);
             ValidatePreservation(c, before);
             RelationalStore.ValidateProjection(c);
         });
+    }
+
+    private static void EnsureFollowUpIndexes(SQLiteConnection connection)
+    {
+        // Additive indexes are compatible with databases and backups at the current schema version.
+        connection.Execute("CREATE INDEX IF NOT EXISTS IX_VisitCareLine_User_Visit ON VisitCareLine(UserId,VisitId)");
+        connection.Execute("CREATE INDEX IF NOT EXISTS IX_PatientConditions_User_Patient ON PatientConditions(UserId,PatientId)");
+        connection.Execute("CREATE INDEX IF NOT EXISTS IX_PatientPregnancy_User_Patient ON PatientPregnancy(UserId,PatientId)");
+        connection.Execute("CREATE INDEX IF NOT EXISTS IX_PatientSusNumber_User_Patient ON PatientSusNumber(UserId,PatientId)");
     }
 
     internal static void ValidateIntegrity(SQLiteConnection c)

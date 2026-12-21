@@ -103,21 +103,20 @@ internal static class VisitImportTests
             check(concurrent.Select(item => item.Report.Added).Order().SequenceEqual([0, 7]), "Visit import: concurrent reimport adds only missing visits");
             var stored = await visits.GetAllVisitsAsync();
             var history = await connection.Table<ImportHistory>().Where(h => h.UserId == 1).ToListAsync();
-            check(stored.Count == 9 && stored.Count(v => v.PatientId == person.Id && v.Status == "Completed") == 3 &&
+            check(stored.Count == 6 && stored.Count(v => v.PatientId == person.Id && v.Status == "Completed") == 3 &&
                 stored.Count(v => v.PatientId == person.Id && v.Status == "Absent") == 2 &&
                 stored.Count(v => v.PatientId == person.Id && v.Status == "Refused") == 1, "Visit import: required 3/2/1 example");
             check(stored.Where(v => v.Source == "Imported").All(v => v.VisitDate.TimeOfDay == TimeSpan.Zero &&
                 history.Any(h => h.Id == v.ImportHistoryId && h.ImportType == "Visits")), "Visit import: source traceability and date-only storage");
-            var externalRows = stored.Where(v => v.PatientId == 0).ToArray();
+            var externalRows = await connection.Table<ExternalVisit>().Where(v => v.UserId == 1).ToListAsync();
             check(await connection.Table<Patient>().CountAsync(p => p.UserId == 1) == 1 &&
-                externalRows.Length == 3 && externalRows.All(v => v.TerritoryAtVisit == PatientTerritoryStatus.OutOfArea &&
-                    v.ExternalIdentityKey != null && v.ExternalName == "Pessoa Nova" && v.Address == null) &&
+                externalRows.Count == 3 && externalRows.All(v => v.ExternalIdentityKey != null && v.Name == "Pessoa Nova" &&
+                    v.Address == "Rua A" && v.BirthDate == birth) &&
                 externalRows.Select(v => v.ExternalIdentityKey).Distinct().Count() == 1,
                 "Visit import: external visits are recorded without creating a patient");
-            await connection.ExecuteAsync("UPDATE Visits SET ExternalName=NULL WHERE UserId=1 AND PatientId=0");
+            await connection.ExecuteAsync("UPDATE ExternalVisit SET Name='' WHERE UserId=1");
             var nameRestored = await service.EvaluateAsync(file, new Dictionary<int,int>(), true, default);
-            check(nameRestored.Report.Added == 0 && (await visits.GetAllVisitsAsync()).Count(v => v.PatientId == 0 &&
-                v.ExternalName == "Pessoa Nova") == 3, "Visit import: reimport fills old external names without duplicating visits");
+            check(nameRestored.Report.Added == 0 && await connection.Table<ExternalVisit>().CountAsync(v => v.UserId == 1 && v.Name == "Pessoa Nova") == 3, "Visit import: reimport fills old external names without duplicating visits");
             var overview = await visits.GetMonthlyOverviewAsync(today);
             check(overview.CareLines.GetValueOrDefault("Hypertension") == 2 && overview.CareLines.GetValueOrDefault("Diabetes") == 2,
                 "Visit import: both chronic lines counted for completed imported visits");
@@ -143,7 +142,7 @@ internal static class VisitImportTests
 
             var overlap = file with { Rows = [new(2, today, VisitStatus.Completed, 1, person.Name, cns, birth, "", "")] };
             check((await service.EvaluateAsync(overlap, new Dictionary<int,int>(), true, default)).Report.Added == 0 &&
-                (await visits.GetAllVisitsAsync()).Count == 9, "Visit import: lower overlapping quantity leaves excess untouched");
+                (await visits.GetAllVisitsAsync()).Count == 6, "Visit import: lower overlapping quantity leaves excess untouched");
 
             var identityConflict = file with { Rows = [new(2, today, VisitStatus.Completed, 1, person.Name, "123456789012347", birth, "", "")] };
             var conflictPreview = await service.EvaluateAsync(identityConflict, new Dictionary<int,int>(), false, default);
@@ -151,13 +150,40 @@ internal static class VisitImportTests
             check((await service.EvaluateAsync(identityConflict, new Dictionary<int,int> { [2] = person.Id }, false, default)).Report.Existing == 1,
                 "Visit import: explicit resolution reuses patient");
 
-            var external = new Patient { Name = "Pessoa externa", BirthDate = birth, Sexo = "Masculino" };
-            var externalId = await service.CreateExternalPatientAsync(external, 1, file.Session);
+            await connection.InsertAsync(new ExternalVisit { UserId = 1, Name = "Expirada", VisitDate = start.AddDays(-1) });
+            await connection.InsertAsync(new ExternalVisit { UserId = 2, Name = "Outro perfil", VisitDate = start.AddDays(-1) });
+            await connection.InsertAsync(new Visits { UserId = 1, PatientId = 0, Date = start.AddDays(-1),
+                VisitDate = start.AddDays(-1), ExternalIdentityKey = "legacy", Status = "Completed" });
+            await visits.PurgeExpiredVisitsAsync(today);
+            check(await connection.Table<ExternalVisit>().CountAsync(v => v.UserId == 1 && v.VisitDate < start) == 0 &&
+                await connection.Table<ExternalVisit>().CountAsync(v => v.UserId == 1 && v.VisitDate == start) == 1 &&
+                await connection.Table<ExternalVisit>().CountAsync(v => v.UserId == 2) == 1 &&
+                await connection.Table<Visits>().CountAsync(v => v.ExternalIdentityKey == "legacy") == 0,
+                "External visit: retention removes expired records only for the active profile and keeps the anniversary");
+            var externalService = new ExternalVisitService(db, context);
+            await externalService.RegisterAsync(new ExternalVisit
+            {
+                Name = "Pessoa visitada", Address = "Rua de teste", BirthDate = birth,
+                VisitDate = today, Outcome = VisitStatus.Completed, Diabetes = true, BolsaFamilia = true
+            }, 1, file.Session);
+            var externalHistory = await externalService.ListAsync(1, file.Session);
+            check(externalHistory.Count == 4 && externalHistory.Any(v => v.Name == "Pessoa visitada" &&
+                v.Address == "Rua de teste" && v.AgeAtVisit > 0 && v.Diabetes && v.BolsaFamilia) &&
+                await connection.Table<Patient>().CountAsync(p => p.UserId == 1) == 1 &&
+                (await visits.GetMonthlyOverviewAsync(today)).TotalVisits == 6,
+                "External visit: manual capture and indicators stay outside the patient register and general metrics");
+
+            // Existing simplified records are legacy data and can still be promoted.
+            var external = new Patient { UserId = 1, Name = "Pessoa externa", BirthDate = birth,
+                Sexo = "Masculino", TerritoryStatus = PatientTerritoryStatus.OutOfArea };
+            await connection.InsertAsync(external);
+            var externalId = external.Id;
             await connection.InsertAsync(new PatientConditions { UserId = 1, PatientId = externalId, Description = HealthConditionCatalog.Diabetes });
-            await service.RegisterExternalAsync(externalId, today, VisitStatus.Completed, "teste", 1, file.Session);
-            check((await visits.GetAllVisitsAsync()).Any(v => v.PatientId == externalId && v.Source == "Manual" && v.Notes == "teste") &&
-                (await visits.GetMonthlyOverviewAsync(today)).CareLines.GetValueOrDefault("Diabetes") == 3,
-                "Visit import: external visits contribute known health and productivity");
+            await connection.InsertAsync(new Visits
+            {
+                UserId = 1, PatientId = externalId, Date = today, VisitDate = today, Status = "Completed",
+                Source = "Manual", TerritoryAtVisit = PatientTerritoryStatus.OutOfArea
+            });
 
             var patients = new PatientService(new SQLitePatientRepository(db, context));
             var houses = new HouseService(new SQLiteHouseRepository(db, context));

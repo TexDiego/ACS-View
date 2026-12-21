@@ -133,7 +133,7 @@ public partial class VisitRecordsViewModel : BaseViewModel
 
     private async Task DeleteVisitAsync(int id)
     {
-        if (id <= 0)
+        if (id == 0)
         {
             return;
         }

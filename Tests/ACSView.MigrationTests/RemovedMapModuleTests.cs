@@ -23,6 +23,7 @@ internal static class RemovedMapModuleTests
             db.Execute("CREATE TRIGGER TerritoryHouse_Update AFTER UPDATE ON House BEGIN SELECT RAISE(ABORT,'Retired trigger'); END");
             db.Execute("CREATE TRIGGER MonthlyTerritoryParent_Delete AFTER DELETE ON MonthlySnapshot BEGIN DELETE FROM MonthlyTerritoryMetric WHERE UserId=OLD.UserId; END");
             db.Execute("CREATE TRIGGER ExistingManualControl AFTER UPDATE ON House BEGIN SELECT 1; END");
+            db.Execute("DROP TABLE ExternalVisit");
             db.Execute("ALTER TABLE Visits DROP COLUMN ExternalName");
             db.Execute("ALTER TABLE Visits DROP COLUMN ExternalIdentityKey");
             db.Execute("DELETE FROM SchemaPreservation WHERE MigrationVersion>12");

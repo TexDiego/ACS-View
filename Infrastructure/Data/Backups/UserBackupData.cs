@@ -11,7 +11,7 @@ internal static class UserBackupData
 {
     // Order is deliberate; patient self references and batch references are deferred
     // by temporarily removing ONLY the trusted destination's reference triggers.
-    internal static readonly string[] OwnedTables = ["User", "House", "Patient", "Family", "Vaccines", "FamilyRecord", "LegacyFamilyMap", "FamilyMember", "FamilyResidenceHistory", "PatientPhone", "PatientSusNumber", "PatientConditions", "PatientCID", "PatientBolsaFamilia", "PatientInsulinDependency", "PatientPregnancy", "PatientVaccineDose", "VisitBatch", "Visits", "VisitCareLine", "Note", "CareNotification", "TerritorialAssignment", "ImportHistory", "MigrationIssue", "FamilyRelationship", "PatientGlucoseMonitoring", "PatientStripPickup", "PatientInfectiousFollowUp", "MonthlySnapshot", "MonthlyMetricSnapshot", "MonthlyVisitSnapshot", "MonthlyDemographicSnapshot"];
+    internal static readonly string[] OwnedTables = ["User", "House", "Patient", "Family", "Vaccines", "FamilyRecord", "LegacyFamilyMap", "FamilyMember", "FamilyResidenceHistory", "PatientPhone", "PatientSusNumber", "PatientConditions", "PatientCID", "PatientBolsaFamilia", "PatientInsulinDependency", "PatientPregnancy", "PatientVaccineDose", "VisitBatch", "Visits", "VisitCareLine", "ExternalVisit", "Note", "CareNotification", "TerritorialAssignment", "ImportHistory", "MigrationIssue", "FamilyRelationship", "PatientGlucoseMonitoring", "PatientStripPickup", "PatientInfectiousFollowUp", "MonthlySnapshot", "MonthlyMetricSnapshot", "MonthlyVisitSnapshot", "MonthlyDemographicSnapshot"];
     internal static readonly string[] Catalogs = ["CidSubcategory", "HealthConditionDefinition"];
     private static readonly Dictionary<string, string> Keys = new() { ["House"] = "CasaId", ["Family"] = "IdFamilia" };
     private static string Key(string table) => Keys.GetValueOrDefault(table, "Id");
@@ -70,6 +70,7 @@ internal static class UserBackupData
                 d.Tables.TryAdd(table, []);
         if (d.SchemaVersion is 11 or 12)
             foreach(var table in RemovedMapModule.Tables)d.Tables.Remove(table);
+        if (d.SchemaVersion < 16) d.Tables.TryAdd("ExternalVisit", []);
         if (d.Tables.Count != OwnedTables.Length + Catalogs.Length || OwnedTables.Concat(Catalogs).Any(t => !d.Tables.ContainsKey(t)) || d.Tables.Sum(t => t.Value.Count) > 200_000)
             throw new InvalidDataException("Inventário ou quantidade de registros inválida.");
         if (d.Tables["User"].Count != 1) throw new InvalidDataException("O backup deve conter exatamente um perfil.");
@@ -304,6 +305,7 @@ internal static class UserBackupData
             }
         if(d.SchemaVersion<6) KinshipSchema.BackfillLegacyParents(destination,newUser);
         foreach (var trigger in triggers) destination.Execute(trigger.Sql);
+        ExternalVisitRetention.Purge(destination, newUser, DateTime.Today);
         ACS_View.Domain.ValueObjects.KinshipEngine.Validate(new(newUser,
             destination.Table<Patient>().Where(p=>p.UserId==newUser).ToList().ToDictionary(p=>p.Id),
             destination.Table<FamilyRelationship>().Where(r=>r.UserId==newUser).ToList()));

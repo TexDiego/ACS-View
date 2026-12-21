@@ -56,8 +56,8 @@ public sealed class VisitImportService(IDatabaseService database, ICurrentUserCo
                 continue;
             count++;
             var line = index + 1;
-            var date = ParseDate(Cell(0), uses1904DateSystem);
-            var birth = ParseDate(Cell(3), uses1904DateSystem);
+            var date = SpreadsheetReader.ParseDate(Cell(0), uses1904DateSystem);
+            var birth = SpreadsheetReader.ParseDate(Cell(3), uses1904DateSystem);
             var cns = ParseCns(Cell(1));
             var outcome = Header(Cell(5)) switch
             {
@@ -117,19 +117,6 @@ public sealed class VisitImportService(IDatabaseService database, ICurrentUserCo
         return "";
     }
 
-    private static DateTime? ParseDate(string value, bool uses1904DateSystem)
-    {
-        if (DateTime.TryParseExact(value, ["d/M/yyyy", "dd/MM/yyyy HH:mm:ss", "yyyy-MM-dd", "yyyy-MM-ddTHH:mm:ss", "yyyy-MM-ddTHH:mm:ss.FFFFFFF"],
-            CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) return date.Date;
-        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var serial))
-        {
-            if (uses1904DateSystem && serial >= 0) serial += 1462;
-            if (serial is >= 1 and < 2958466 && Math.Floor(serial) != 60)
-                return DateTime.FromOADate(Math.Floor(serial) + (serial < 60 ? 1 : 0));
-        }
-        return null;
-    }
-
     internal async Task<VisitImportPreview> EvaluateAsync(VisitImportFile file, IReadOnlyDictionary<int, int> resolutions,
         bool persist, CancellationToken ct)
     {
@@ -172,7 +159,7 @@ public sealed class VisitImportService(IDatabaseService database, ICurrentUserCo
         var outside = file.Rows.Count(r => r.Date < cutoff);
         issues.AddRange(file.Rows.Where(r => r.Date > today).Select(r => new VisitImportIssue(r.Line, "Data futura.")));
 
-        var groups = new Dictionary<(Patient? Patient, string? ExternalKey, DateTime Date, VisitStatus Outcome), (int Quantity, string Address, string? ExternalName)>();
+        var groups = new Dictionary<(Patient? Patient, string? ExternalKey, DateTime Date, VisitStatus Outcome), (int Quantity, string Address, string? ExternalName, DateTime? Birth)>();
         foreach (var row in eligible)
         {
             ct.ThrowIfCancellationRequested();
@@ -220,22 +207,29 @@ public sealed class VisitImportService(IDatabaseService database, ICurrentUserCo
             var externalName = externalKey != null && !string.IsNullOrWhiteSpace(row.Name) ? row.Name.Trim() : null;
             groups[group] = (previous.Quantity + row.Quantity,
                 string.IsNullOrWhiteSpace(previous.Address) ? row.Address : previous.Address,
-                previous.ExternalName ?? externalName);
+                previous.ExternalName ?? externalName, previous.Birth ?? row.Birth);
         }
 
         var existing = c.Query<Visits>("SELECT PatientId,ExternalIdentityKey,VisitDate,Status FROM Visits WHERE UserId=? AND (PatientId>0 OR ExternalIdentityKey IS NOT NULL) AND VisitDate>=? AND VisitDate<?",
                 owner, cutoff, today.AddDays(1))
             .GroupBy(v => (v.PatientId, v.ExternalIdentityKey, v.VisitDate.Date, v.Status))
             .ToDictionary(g => g.Key, g => g.Count());
+        var importedExternal = c.Query<ExternalVisit>("""
+            SELECT ExternalIdentityKey, VisitDate, Outcome FROM ExternalVisit
+            WHERE UserId=? AND ExternalIdentityKey IS NOT NULL AND VisitDate>=? AND VisitDate<?
+            """, owner, cutoff, today.AddDays(1))
+            .GroupBy(v => (v.ExternalIdentityKey, v.VisitDate.Date, v.Outcome))
+            .ToDictionary(g => g.Key, g => g.Count());
         var additions = groups.Select(g =>
         {
             var (patient, externalKey, date, outcome) = g.Key;
             var status = outcome.ToString();
             var linkedCount = existing.GetValueOrDefault((patient?.Id ?? 0, null, date, status));
-            var externalCount = externalKey == null ? 0 : existing.GetValueOrDefault((0, externalKey, date, status));
+            var externalCount = externalKey == null ? 0 : existing.GetValueOrDefault((0, externalKey, date, status)) +
+                importedExternal.GetValueOrDefault((externalKey, date, outcome));
             var matched = Math.Min(g.Value.Quantity, linkedCount + externalCount);
             return (Patient: patient, ExternalKey: externalKey, Date: date, Outcome: outcome,
-                Missing: g.Value.Quantity - matched, Matched: matched, g.Value.Address, g.Value.ExternalName);
+                Missing: g.Value.Quantity - matched, Matched: matched, g.Value.Address, g.Value.ExternalName, g.Value.Birth);
         }).ToArray();
         var closedDates = c.Table<MonthlySnapshot>().Where(s => s.UserId == owner && s.Status == SnapshotStatus.Closed)
             .ToList().Select(s => (s.Year, s.Month)).ToHashSet();
@@ -252,6 +246,7 @@ public sealed class VisitImportService(IDatabaseService database, ICurrentUserCo
         };
         if (persist)
         {
+            ExternalVisitRetention.Purge(c, owner, today);
             var history = new ImportHistory
             {
                 UserId = owner, ImportType = "Visits", FileName = file.Name, StartedAt = file.StartedAt,
@@ -267,6 +262,11 @@ public sealed class VisitImportService(IDatabaseService database, ICurrentUserCo
                       AND VisitDate>=? AND VisitDate<? AND NULLIF(TRIM(ExternalName),'') IS NULL
                     """, group.ExternalName, owner, group.ExternalKey, group.Outcome.ToString(), group.Date, group.Date.AddDays(1));
                 namesUpdated |= updated > 0;
+                namesUpdated |= c.Execute("""
+                    UPDATE ExternalVisit SET Name=?
+                    WHERE UserId=? AND ExternalIdentityKey=? AND Outcome=?
+                      AND VisitDate>=? AND VisitDate<? AND NULLIF(TRIM(Name),'') IS NULL
+                    """, group.ExternalName, owner, group.ExternalKey, group.Outcome, group.Date, group.Date.AddDays(1)) > 0;
             }
             var conditions = c.Table<PatientConditions>().Where(p => p.UserId == owner).ToList().ToLookup(p => p.PatientId);
             var pregnancies = c.Query<PatientPregnancy>($"SELECT {LegacyDateSql.Projection<PatientPregnancy>()} FROM PatientPregnancy WHERE UserId=?", owner).ToLookup(p => p.PatientId);
@@ -279,15 +279,22 @@ public sealed class VisitImportService(IDatabaseService database, ICurrentUserCo
                 for (var index = 0; index < group.Missing; index++)
                 {
                     CheckSession(file, ct);
+                    if (group.ExternalKey != null)
+                    {
+                        c.Insert(new ExternalVisit
+                        {
+                            UserId = owner, ExternalIdentityKey = group.ExternalKey, Name = group.ExternalName ?? "",
+                            VisitDate = group.Date, Outcome = group.Outcome, Address = group.Address, BirthDate = group.Birth
+                        });
+                        continue;
+                    }
                     VisitsService.InsertWithCareLines(c, new Visits
                     {
                         UserId = owner, PatientId = patient?.Id ?? 0, HouseId = patient?.HouseId ?? -1, FamilyId = patient?.FamilyId ?? -1,
                         Date = group.Date, VisitDate = group.Date, Status = group.Outcome.ToString(),
                         Description = VisitsService.GetStatusLabel(group.Outcome.ToString()), Address = patient == null ? null : group.Address,
                         CreatedAt = DateTime.Now, Source = "Imported", ImportHistoryId = history.Id,
-                        TerritoryAtVisit = patient?.TerritoryStatus ?? PatientTerritoryStatus.OutOfArea,
-                        ExternalName = group.ExternalName,
-                        ExternalIdentityKey = group.ExternalKey
+                        TerritoryAtVisit = patient?.TerritoryStatus ?? PatientTerritoryStatus.OutOfArea
                     }, lines);
                 }
             }
@@ -306,68 +313,6 @@ public sealed class VisitImportService(IDatabaseService database, ICurrentUserCo
             patients = LoadPatients(c, owner);
         });
         return patients;
-    }
-
-    internal async Task<int> CreateExternalPatientAsync(Patient draft, int owner, int session)
-    {
-        var cns = ParseCns(draft.SusNumber);
-        var name = IdentityName(draft.Name);
-        if (string.IsNullOrWhiteSpace(name) || draft.BirthDate.Year < 1900 || draft.BirthDate.Date > DateTime.Today ||
-            (!string.IsNullOrWhiteSpace(draft.SusNumber) && cns == ""))
-            throw new InvalidOperationException("Informe nome, nascimento válido e, se disponível, o CNS de 15 dígitos.");
-
-        await database.InitializeAsync();
-        await database.Connection.RunInTransactionAsync(c =>
-        {
-            RequireSession(owner, session);
-            if (LoadPatients(c, owner).Any(p => (cns != "" && p.SusNumbers.Contains(cns)) ||
-                (IdentityName(p.Name) == name && p.BirthDate.Date == draft.BirthDate.Date)))
-                throw new InvalidOperationException("Já há cadastro com essa identidade. Pesquise e selecione a pessoa.");
-            draft.UserId = owner;
-            draft.Name = draft.Name.Trim();
-            draft.SearchName = SearchTextNormalizer.Normalize(draft.Name);
-            draft.SusNumber = cns;
-            draft.BirthDate = draft.BirthDate.Date;
-            draft.HouseId = draft.FamilyId = -1;
-            draft.TerritoryStatus = PatientTerritoryStatus.OutOfArea;
-            draft.HealthInformationUnknown = true;
-            c.Insert(draft);
-            RelationalStore.SyncPatient(c, draft);
-            RequireSession(owner, session);
-        });
-        DataChangeTracker.MarkPatientsChanged();
-        return draft.Id;
-    }
-
-    internal async Task RegisterExternalAsync(int patientId, DateTime date, VisitStatus status, string notes, int owner, int session)
-    {
-        if (date.Date < VisitHistoryPeriod.Start(DateTime.Today) || date.Date > DateTime.Today ||
-            status is not (VisitStatus.Completed or VisitStatus.Absent or VisitStatus.Refused))
-            throw new InvalidOperationException("Informe uma data dentro do último ano e um desfecho válido.");
-
-        await database.InitializeAsync();
-        await database.Connection.RunInTransactionAsync(c =>
-        {
-            RequireSession(owner, session);
-            var patient = c.Table<Patient>().FirstOrDefault(p => p.UserId == owner && p.Id == patientId)
-                ?? throw new InvalidOperationException("Pessoa indisponível neste perfil.");
-            if (patient.BirthDate != default && date.Date < patient.BirthDate.Date)
-                throw new InvalidOperationException("A visita precede o nascimento da pessoa.");
-            var conditions = c.Table<PatientConditions>().Where(p => p.UserId == owner && p.PatientId == patientId).ToList();
-            var pregnancies = c.Query<PatientPregnancy>($"SELECT {LegacyDateSql.Projection<PatientPregnancy>()} FROM PatientPregnancy WHERE UserId=? AND PatientId=?", owner, patientId);
-            var benefit = c.Table<PatientBolsaFamilia>().Where(p => p.UserId == owner && p.PatientId == patientId).Count() > 0;
-            var lines = VisitsService.ResolveCareLines(patient, date, patient.BirthDate != default, conditions, pregnancies, benefit);
-            VisitsService.InsertWithCareLines(c, new Visits
-            {
-                UserId = owner, PatientId = patient.Id, HouseId = patient.HouseId, FamilyId = patient.FamilyId,
-                Date = date.Date, VisitDate = date.Date, Status = status.ToString(),
-                Description = VisitsService.GetStatusLabel(status.ToString()), Notes = notes.Trim(),
-                Address = patient.SupplementalAddress, Source = "Manual", CreatedAt = DateTime.Now,
-                TerritoryAtVisit = patient.TerritoryStatus
-            }, lines);
-            RequireSession(owner, session);
-        });
-        DataChangeTracker.MarkVisitsChanged();
     }
 
     private void RequireSession(int owner, int session)

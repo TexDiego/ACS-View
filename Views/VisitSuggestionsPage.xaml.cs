@@ -15,7 +15,18 @@ public partial class VisitSuggestionsPage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
-        _ = viewModel.LoadAsync(force: true);
+        _ = viewModel.LoadAsync();
+    }
+
+    protected override void OnDisappearing()
+    {
+        viewModel.CancelLoading();
+        base.OnDisappearing();
+    }
+
+    private void CollectionView_RemainingItemsThresholdReached(object sender, EventArgs e)
+    {
+        viewModel.LoadMore();
     }
 
     private void CollectionView_Scrolled(object sender, ItemsViewScrolledEventArgs e)

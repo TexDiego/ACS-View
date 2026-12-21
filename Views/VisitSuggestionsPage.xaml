@@ -18,6 +18,9 @@
             <CollectionView
                 x:Name="SuggestionsCollectionView"
                 ItemsSource="{Binding Suggestions}"
+                ItemsUpdatingScrollMode="KeepScrollOffset"
+                RemainingItemsThreshold="8"
+                RemainingItemsThresholdReached="CollectionView_RemainingItemsThresholdReached"
                 VerticalScrollBarVisibility="Never"
                 Scrolled="CollectionView_Scrolled">
 

@@ -15,30 +15,47 @@
     <Border
         Style="{StaticResource CardBorder}"
         Padding="24"
-        StrokeShape="RoundRectangle 16" StrokeThickness="0"
+        StrokeShape="RoundRectangle 16"
+        StrokeThickness="0"
         MaximumHeightRequest="680">
-        <Grid RowDefinitions="auto,*,auto" RowSpacing="12">
-            <VerticalStackLayout Grid.Row="0" Spacing="12">
+
+        <Grid
+            RowDefinitions="auto,*,auto"
+            RowSpacing="12">
+
+            <VerticalStackLayout
+                Grid.Row="0"
+                Spacing="12">
+
                 <Label
                     Text="Registrar visitas"
                     Style="{StaticResource SectionTitle}"
                     HorizontalTextAlignment="Center"/>
 
                 <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+
                     <VerticalStackLayout Spacing="4">
-                        <Label Text="Data" Style="{StaticResource FieldLabel}"/>
-                        <Grid>
-                            <DatePicker Date="{Binding SelectedDate, Mode=TwoWay}"/>
-                </Grid>
+                        <Label
+                            Text="Data"
+                            Style="{StaticResource FieldLabel}"/>
+
+                        <DatePicker
+                            Date="{Binding SelectedDate, Mode=TwoWay}"
+                            Format="dd/MM/yyyy"/>
                     </VerticalStackLayout>
 
-                    <VerticalStackLayout Grid.Column="1" Spacing="4">
-                        <Label Text="Horário" Style="{StaticResource FieldLabel}"/>
-                        <Grid>
-                            <TimePicker
-                                Time="{Binding SelectedTime, Mode=TwoWay}"
-                                TextColor="{AppThemeBinding Dark={StaticResource White}, Light={StaticResource Black}}"/>
-                </Grid>
+                    <VerticalStackLayout
+                        Grid.Column="1"
+                        Spacing="4">
+
+                        <Label
+                            Text="Horário"
+                            Style="{StaticResource FieldLabel}"/>
+
+                        <TimePicker
+                            Time="{Binding SelectedTime, Mode=TwoWay}"
+                            Format="24HourClock"
+                            TextColor="{AppThemeBinding Dark={StaticResource White}, Light={StaticResource Black}}"/>
                     </VerticalStackLayout>
                 </Grid>
 
@@ -53,7 +70,9 @@
                         Grid.Column="1"
                         Text="Todos ausentes"
                         LineBreakMode="WordWrap"
-                        Style="{StaticResource PrimaryOutlineButton}"
+                        Style="{StaticResource DangerOutlineButton}"
+                        BorderColor="Orange"
+                        TextColor="Orange"
                         FontSize="{OnPlatform Default=12, WinUI=15}"
                         Command="{Binding MarkAllAbsentCommand}"/>
                     <Button
@@ -69,6 +88,7 @@
                 <VerticalStackLayout
                     Spacing="8"
                     BindableLayout.ItemsSource="{Binding People}">
+
                     <BindableLayout.ItemTemplate>
                         <DataTemplate x:DataType="vm:VisitBatchPersonOption">
                             <Border
@@ -76,12 +96,17 @@
                                 StrokeShape="RoundRectangle 8"
                                 StrokeThickness="0"
                                 BackgroundColor="{AppThemeBinding Light={StaticResource SurfaceMuted}, Dark={StaticResource DarkSurfaceMuted}}">
-                                <Grid ColumnDefinitions="*,150" ColumnSpacing="8">
+
+                                <Grid
+                                    ColumnDefinitions="*,150"
+                                    ColumnSpacing="8">
+
                                     <VerticalStackLayout Spacing="3">
                                         <Label
                                             Text="{Binding PatientName}"
                                             Style="{StaticResource CardTitle}"
                                             FontSize="{OnPlatform Default=14, WinUI=17}"/>
+
                                         <Label
                                             Text="{Binding CareLinesText}"
                                             Style="{StaticResource BodyMuted}"
@@ -89,11 +114,10 @@
                                             LineBreakMode="WordWrap"/>
                                     </VerticalStackLayout>
 
-                                    <Grid Grid.Column="1">
-                                        <Picker
-                                            ItemsSource="{Binding StatusOptions}"
-                                            SelectedItem="{Binding SelectedStatus, Mode=TwoWay}"/>
-                                    </Grid>
+                                    <Picker
+                                        Grid.Column="1"
+                                        ItemsSource="{Binding StatusOptions}"
+                                        SelectedItem="{Binding SelectedStatus, Mode=TwoWay}"/>
                                 </Grid>
                             </Border>
                         </DataTemplate>
@@ -102,14 +126,12 @@
             </ScrollView>
 
             <VerticalStackLayout Grid.Row="2" Spacing="10">
-                <Grid>
-                    <Editor
-                        Text="{Binding Notes, Mode=TwoWay}"
-                        Placeholder="Observacao opcional"
-                        AutoSize="TextChanges"
-                        MinimumHeightRequest="64"
-                        MaxLength="300"/>
-                </Grid>
+                <Editor
+                    Text="{Binding Notes, Mode=TwoWay}"
+                    Placeholder="Observacao opcional"
+                    AutoSize="TextChanges"
+                    MinimumHeightRequest="64"
+                    MaxLength="300"/>
 
                 <Label
                     Text="{Binding ErrorMessage}"
@@ -117,7 +139,10 @@
                     TextColor="{AppThemeBinding Light={StaticResource Accent}, Dark={StaticResource AccentLight}}"
                     IsVisible="{Binding HasError}"/>
 
-                <Grid ColumnDefinitions="{OnPlatform Default='*,*', WinUI='Auto,Auto'}" ColumnSpacing="10" HorizontalOptions="{OnPlatform Default=Fill, WinUI=End}">
+                <Grid
+                    ColumnDefinitions="{OnPlatform Default='*,*', WinUI='Auto,Auto'}"
+                    ColumnSpacing="10"
+                    HorizontalOptions="{OnPlatform Default=Fill, WinUI=End}">
                     <Button
                         Text="Cancelar"
                         Style="{StaticResource GhostButton}"

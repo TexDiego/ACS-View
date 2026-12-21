@@ -14,6 +14,12 @@ var checks=0;
 var directory=Path.Combine(Path.GetTempPath(),"acs-relational-"+Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(directory);
 // Synthetic only. Keep failed fixtures in temp for investigation, never in Git.
+await PhoneImportTests.Run(directory, Check);
+if (args.Contains("--phone-import"))
+{
+    Console.WriteLine($"Phone import checks passed: {checks}");
+    return;
+}
 await VisitImportTests.Run(directory, Check);
 if (args.Contains("--visit-import"))
 {

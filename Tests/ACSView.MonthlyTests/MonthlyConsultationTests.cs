@@ -94,6 +94,32 @@ internal static class MonthlyConsultationTests
             preserved = (await snapshots.ReadAvailableAsync()).Single(x => x.Snapshot.Id == frozen.Id);
             check(external.Report.ExternalVisits == 1 && preserved.Visits.Single(v => v.CategoryKey == "total").Value == 5 &&
                 !preserved.VisitsUpdatedAfterClosing, "import consultation: external visits do not supplement archived productivity");
+            await c.InsertAsync(new ExternalVisit { UserId = other.Id, VisitDate = previous, Outcome = VisitStatus.Absent });
+            await c.InsertAsync(new Visits { UserId = other.Id, PatientId = 0, ExternalIdentityKey = "legacy-test",
+                Date = previous, VisitDate = previous, Status = nameof(VisitStatus.Refused) });
+            await c.InsertAsync(new ExternalVisit { UserId = account.Id, VisitDate = previous, Outcome = VisitStatus.Completed });
+            var externalOnlyMonth = current.AddMonths(-4);
+            await c.InsertAsync(new ExternalVisit { UserId = other.Id, VisitDate = externalOnlyMonth, Outcome = VisitStatus.Completed });
+            var cutoff = clock.Now.Date.AddYears(-1);
+            await c.InsertAsync(new ExternalVisit { UserId = other.Id, VisitDate = cutoff.AddDays(-1), Outcome = VisitStatus.Completed });
+            await c.InsertAsync(new ExternalVisit { UserId = other.Id, VisitDate = cutoff, Outcome = VisitStatus.Absent });
+            var withExternal = await snapshots.ReadAvailableAsync(includeExternalVisits: true);
+            var externalOnly = withExternal.Single(x => x.Snapshot.Year == externalOnlyMonth.Year && x.Snapshot.Month == externalOnlyMonth.Month);
+            check(externalOnly.ExternalVisits == new ExternalVisitTotalsDto(1, 0, 0) && !externalOnly.Snapshot.HasVisits,
+                "external statistics: a month with only external visits has no territorial productivity");
+            var boundary = withExternal.Single(x => x.Snapshot.Year == cutoff.Year && x.Snapshot.Month == cutoff.Month);
+            check(boundary.ExternalVisits == new ExternalVisitTotalsDto(0, 1, 0),
+                "external statistics: keeps the date at the one-year cutoff and ignores older records");
+            var externalStatistics = new StatisticsViewModel(snapshots, new StatisticsService(), clock);
+            await externalStatistics.InitializeAsync(previous);
+            externalStatistics.Category = "Visitas";
+            externalStatistics.Period = 3;
+            var chart = externalStatistics.Charts.Single(x => x.Title == "Visitas externas por mês");
+            check(chart.Series.All(series => series.Points[^1].Value == 1) && externalStatistics.Summary.Contains("3 no total"),
+                "external statistics: filters and chart count imported, manual and legacy outcomes in the active profile");
+            check(externalStatistics.Charts.Single(x => x.Title == "Resultados mensais").Series[0].Points[^1].Value == 5 &&
+                (await snapshots.ReadClosedAsync()).Single(x => x.Snapshot.Id == frozen.Id).ExternalVisits == null,
+                "external statistics: leaves territorial counts and archived snapshots unchanged");
             await c.InsertAsync(new Patient { UserId = other.Id, Name = p.Name, BirthDate = p.BirthDate, Sexo = p.Sexo });
             var newFile=new VisitImportFile("other.xlsx","",other.Id,DataChangeTracker.SessionVersion,1,2,
                 [Row(7,previous,VisitStatus.Completed,2)],[],[]);

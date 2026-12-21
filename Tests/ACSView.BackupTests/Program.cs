@@ -25,6 +25,12 @@ var users = await source.Table<User>().ToListAsync();
 foreach (var u in users) await Populate(source, u);
 await source.InsertAsync(new Patient { UserId = 0, Name = "legado sem proprietário" });
 await auth.LoginAsync("perfil-B", loginPassword);
+await source.InsertAsync(new ExternalVisit
+{
+    UserId = users.Single(u => u.Username == "perfil-B").Id, Name = "Visita de teste",
+    Address = "Rua fictícia", BirthDate = new DateTime(1980, 1, 1), VisitDate = DateTime.Today,
+    Outcome = ACS_View.Domain.Enums.VisitStatus.Completed, Hypertension = true
+});
 var noteReminderKey = $"note-reminder:{Guid.NewGuid():N}";
 await source.InsertAsync(new CareNotification
 {
@@ -79,6 +85,10 @@ await destination.RunInTransactionAsync(c =>
 Check(await destination.Table<User>().CountAsync() == 4, "D acrescentado sem modificar A/B/C");
 var d = await destination.Table<User>().FirstAsync(u => u.Username == "perfil-D");
 var patientD = await destination.Table<Patient>().FirstAsync(p => p.UserId == d.Id);
+var externalD = await destination.Table<ExternalVisit>().FirstAsync(v => v.UserId == d.Id);
+Check(externalD.Address == "Rua fictícia" && externalD.BirthDate == new DateTime(1980, 1, 1) &&
+    externalD.Hypertension && await destination.Table<Patient>().CountAsync(p => p.UserId == d.Id) == 1,
+    "External visit survives profile backup without creating a patient");
 Check(patientD.Id != document.Tables["Patient"][0]["Id"].GetInt32(), "Colisão de ID de paciente remapeada");
 Check(patientD.Id > 500, "ID compartilhado de vacina legada órfã permanece reservado");
 Check((await destination.Table<Note>().FirstAsync(n => n.UserId == d.Id)).Id > 700, "Sequência autoincremental evita reutilizar IDs antigos de lembretes");

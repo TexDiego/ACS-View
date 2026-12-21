@@ -199,8 +199,18 @@ internal sealed class SQLitePatientRepository(IDatabaseService databaseService, 
 
     private async Task LoadSusRecordsAsync(List<Patient> patients, int userId)
     {
-        var records = (await _connection.Table<PatientSusNumber>().Where(n => n.UserId == userId).ToListAsync()).ToLookup(n => n.PatientId);
-        foreach (var patient in patients) patient.SusNumberRecords = records[patient.Id].ToList();
+        foreach (var batch in patients.Chunk(400))
+        {
+            var ids = batch.Select(patient => patient.Id).Distinct().ToArray();
+            var parameters = new object[] { userId }.Concat(ids.Cast<object>()).ToArray();
+            var placeholders = string.Join(",", ids.Select(_ => "?"));
+            var records = await _connection.QueryAsync<PatientSusNumber>(
+                $"SELECT * FROM PatientSusNumber INDEXED BY IX_PatientSusNumber_User_Patient WHERE UserId=? AND PatientId IN ({placeholders}) ORDER BY Number",
+                parameters);
+            var byPatient = records.ToLookup(record => record.PatientId);
+            foreach (var patient in batch)
+                patient.SusNumberRecords = byPatient[patient.Id].ToList();
+        }
     }
 
     public Task InsertAsync(Patient patient) => SavePatientAsync(patient);

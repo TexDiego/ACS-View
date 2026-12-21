@@ -43,6 +43,17 @@
                 </VerticalStackLayout>
             </Border>
 
+            <Border Style="{StaticResource CardBorder}">
+                <VerticalStackLayout Spacing="12">
+                    <Label Text="Telefones dos pacientes" Style="{StaticResource SectionTitle}"/>
+                    <Label Text="Use a planilha Cadastros Detalhados (.xlsx) para adicionar telefones a pacientes já cadastrados. A prioridade para o principal é celular, recado, residencial e comercial."
+                           Style="{StaticResource BodyMuted}" LineBreakMode="WordWrap"/>
+                    <Button Text="Importar telefones" Style="{StaticResource Buttons}"
+                            IsEnabled="{Binding CanStartImport}" Command="{Binding ImportPhonesCommand}"/>
+                    <Label Text="{Binding PhoneImportSummary}" Style="{StaticResource BodyMuted}" LineBreakMode="WordWrap"/>
+                </VerticalStackLayout>
+            </Border>
+
             <VerticalStackLayout Spacing="8" IsVisible="{Binding IsImporting}">
                 <ProgressBar Progress="{Binding ImportProgress}"/>
                 <Label Text="{Binding ImportProgressText}" Style="{StaticResource BodyMuted}" LineBreakMode="WordWrap"/>

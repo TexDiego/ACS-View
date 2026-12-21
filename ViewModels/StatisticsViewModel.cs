@@ -23,6 +23,7 @@ public partial class StatisticsViewModel(IMonthlySnapshotService snapshots, ISta
     [ObservableProperty] public partial string Summary { get; set; } = "";
     private readonly Dictionary<string, (string? Metric, string? Comparison)> selections = [];
     private readonly Dictionary<(string Category, int Period, string? Month, string? Metric, string? Comparison), StatisticsResultDto> cache = [];
+    private const int CacheCapacity = 8;
     private int version;
     private bool updatingOptions;
     private void SaveSelection() => selections[Category] = (Metric?.Key, Comparison?.Key);
@@ -37,7 +38,7 @@ public partial class StatisticsViewModel(IMonthlySnapshotService snapshots, ISta
         var load = ++version; IsLoading = true;
         try
         {
-            var data = await snapshots.ReadAvailableAsync(); if (load != version) return;
+            var data = await snapshots.ReadAvailableAsync(includeExternalVisits: true); if (load != version) return;
             history = data; cache.Clear();
             var now = clock.GetLocalNow(); var current = new DateTime(now.Year, now.Month, 1);
             Months = Enumerable.Range(0, 13).Select(i => current.AddMonths(-i).ToString("yyyy-MM", CultureInfo.InvariantCulture)).ToList();
@@ -78,7 +79,14 @@ public partial class StatisticsViewModel(IMonthlySnapshotService snapshots, ISta
     {
         if (updatingOptions || !DateTime.TryParseExact(ReferenceMonth, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out var reference)) return;
         var key = (Category, Period, ReferenceMonth, Metric?.Key, Comparison?.Key);
-        if (!cache.TryGetValue(key, out var result)) cache[key] = result = statistics.Calculate(history, new(reference, Period, Category, string.IsNullOrWhiteSpace(Metric?.Key) ? null : Metric.Key, string.IsNullOrWhiteSpace(Comparison?.Key) ? null : Comparison.Key));
+        if (!cache.TryGetValue(key, out var result))
+        {
+            result = statistics.Calculate(history, new(reference, Period, Category,
+                string.IsNullOrWhiteSpace(Metric?.Key) ? null : Metric.Key,
+                string.IsNullOrWhiteSpace(Comparison?.Key) ? null : Comparison.Key));
+            if (cache.Count == CacheCapacity) cache.Clear();
+            cache.Add(key, result);
+        }
         Charts = result.Charts; Summary = result.Summary;
     }
 }

@@ -6,7 +6,7 @@ public interface IMonthlySnapshotService
     Task<List<MonthlySnapshotDto>> ReadClosedAsync(CancellationToken cancellationToken = default);
     // Consultation includes the current provisional month and current visit records.
     // ReadClosedAsync remains the immutable archived view used for auditing.
-    Task<List<MonthlySnapshotDto>> ReadAvailableAsync(CancellationToken cancellationToken = default);
+    Task<List<MonthlySnapshotDto>> ReadAvailableAsync(CancellationToken cancellationToken = default, bool includeExternalVisits = false);
     Task MarkNotificationShownAsync(int snapshotId);
     Task MarkViewedAsync(int snapshotId);
 }

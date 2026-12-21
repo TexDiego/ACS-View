@@ -1,3 +1,4 @@
+using ACS_View.Infrastructure.Data.Migrations;
 using ACS_View.Application.DTOs;
 using ACS_View.Application.Interfaces;
 using ACS_View.Domain.Entities;
@@ -80,6 +81,17 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
             """,
             [.. parameters]);
 
+        var importedExternal = await _connection.Table<ExternalVisit>()
+            .Where(v => v.UserId == userId && v.ExternalIdentityKey != null && v.VisitDate >= start && v.VisitDate < end)
+            .ToListAsync();
+        rows.AddRange(importedExternal.Where(v => !status.HasValue || v.Outcome == status.Value)
+            .Select(v => new VisitRecordRow
+            {
+                Id = -v.Id, PatientName = string.IsNullOrWhiteSpace(v.Name) ? "Visita externa" : v.Name,
+                HouseId = -1, FamilyId = -1, FamilyName = "Fora de área", VisitDate = v.VisitDate,
+                Status = v.Outcome.ToString(), Source = "Imported", TerritoryStatus = PatientTerritoryStatus.OutOfArea
+            }));
+
         var careLineRows = await _connection.QueryAsync<VisitCareLineRow>(
             """
             SELECT vc.VisitId, vc.CareLineType
@@ -159,68 +171,151 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
 
     public async Task<PatientVisitSummaryDto> GetPatientVisitSummaryAsync(int patientId, DateTime referenceDate)
     {
-        var data = await LoadFollowUpDataAsync(patientId);
-        var patient = data.Patients.SingleOrDefault();
-        return patient is null ? new PatientVisitSummaryDto { PatientId = patientId } : await Task.Run(() => BuildSummary(patient, data, referenceDate));
+        var user = currentUserContext.RequireCurrentUserId();
+        var patients = await _connection.QueryAsync<Patient>(
+            $"SELECT {FollowUpPatientProjection} FROM Patient WHERE UserId=? AND Id=?", user, patientId);
+        var patient = patients.SingleOrDefault();
+        if (patient is null) return new PatientVisitSummaryDto { PatientId = patientId };
+
+        var data = await LoadFollowUpDataAsync(user, patients);
+        return await Task.Run(() => BuildSummary(patient, data, referenceDate));
     }
 
-    public async Task<List<VisitSuggestionDto>> GetVisitSuggestionsAsync(DateTime referenceDate)
-    {
-        var data = await LoadFollowUpDataAsync(null);
-        return await Task.Run(() => data.Patients.Select(patient =>
-        {
-            var summary = BuildSummary(patient, data, referenceDate);
-            var primary = summary.Primary;
-            if (primary is null || summary.Evaluations.All(e => e.Urgency == 0)) return null;
-            var priority = VisitPriorityCalculator.Calculate(summary.Evaluations.Select(e => e.CareLine));
-            return new VisitSuggestionDto
-            {
-                PatientId = patient.Id, HouseId = patient.HouseId, FamilyId = patient.FamilyId,
-                PatientName = patient.Name, FamilyName = BuildSuggestionFamilyName(patient),
-                CareLineType = string.Join(", ", summary.Evaluations.Select(e => GetCareLineLabel(e.CareLine.ToString()))),
-                PriorityFactor = priority.Factor, PriorityLabel = priority.Label,
-                RequiredVisits = primary.Required, CompletedVisits = primary.Completed, MissingVisits = primary.Missing,
-                HasNoCompletedVisitsInRecommendedPeriod = primary.Completed == 0,
-                Points = summary.Evaluations.Sum(e => VisitScoringRuleCatalog.GetRule(e.CareLine)!.Points),
-                Reason = string.Join(", ", summary.Evaluations.Select(e => GetCareLineLabel(e.CareLine.ToString()))),
-                DueDate = primary.Deadline, IsOverdue = primary.Status == VisitFollowUpStatus.Overdue,
-                LastVisitDate = summary.LastCompletedVisit, Summary = summary,
-                FollowUpText = $"{primary.StatusText}. {primary.Progress}" +
-                    (primary.RecommendedDate.HasValue ? $" Planejamento: {primary.RecommendedDate:dd/MM/yyyy}." : "") +
-                    (primary.Deadline.HasValue ? $" Prazo da regra: {primary.Deadline:dd/MM/yyyy}." : "")
-            };
-        }).Where(s => s != null).Select(s => s!)
-          .OrderByDescending(s => s.Summary!.Evaluations.Any(e =>
-              e.CareLine != VisitCareLineType.NoVulnerability && e.Urgency > 0 &&
-              !e.IsExpiredTemporaryRecommendation))
-          .ThenByDescending(s => s.Summary!.Evaluations.Any(e =>
-              e.Urgency > 0 && !e.IsExpiredTemporaryRecommendation &&
-              (e.RecommendedDate is null || e.RecommendedDate.Value.Date <= referenceDate.Date)))
-          .ThenByDescending(s => s.Summary!.Primary!.Urgency)
-          .ThenBy(s => s.DueDate ?? DateTime.MaxValue).ThenByDescending(s => s.PriorityFactor)
-          .ThenByDescending(s => s.Points).ThenBy(s => s.PatientName).ToList());
-    }
+    public Task<List<VisitSuggestionDto>> GetVisitSuggestionsAsync(DateTime referenceDate) =>
+        CalculateSuggestionsAsync(referenceDate, limit: null, includeSummary: true);
 
-    // Fixed number of scoped queries; the popup uses the same pipeline with a patient predicate.
-    private async Task<FollowUpData> LoadFollowUpDataAsync(int? patientId)
+    public Task<List<VisitSuggestionDto>> GetVisitSuggestionsPreviewAsync(DateTime referenceDate) =>
+        CalculateSuggestionsAsync(referenceDate, limit: 5, includeSummary: false);
+
+    public Task<List<VisitSuggestionDto>> GetVisitSuggestionCardsAsync(DateTime referenceDate, CancellationToken cancellationToken) =>
+        CalculateSuggestionsAsync(referenceDate, limit: null, includeSummary: false, cancellationToken);
+
+    private async Task<List<VisitSuggestionDto>> CalculateSuggestionsAsync(DateTime referenceDate, int? limit,
+        bool includeSummary, CancellationToken cancellationToken = default)
     {
         var user = currentUserContext.RequireCurrentUserId();
-        var args = patientId.HasValue ? new object[] { user, patientId.Value } : new object[] { user };
-        var predicate = patientId.HasValue ? " AND PatientId=?" : "";
-        var birthSql = ACS_View.Infrastructure.Data.Migrations.LegacyDateSql.AsTicks("\"BirthDate\"");
-        var patientProjection = ACS_View.Infrastructure.Data.Migrations.LegacyDateSql.Projection<Patient>()
-            .Replace(birthSql, $"COALESCE({birthSql},0)");
-        var patients = await _connection.QueryAsync<Patient>(
-            $"SELECT {patientProjection} FROM Patient WHERE UserId=?" +
-            (patientId.HasValue ? " AND Id=?" : " AND COALESCE(IsActive,1)=1 AND TerritoryStatus=0"), args);
-        var conditions = await _connection.QueryAsync<PatientConditions>("SELECT * FROM PatientConditions WHERE UserId=?" + predicate,args);
-        var benefits = await _connection.QueryAsync<PatientBolsaFamilia>("SELECT * FROM PatientBolsaFamilia WHERE UserId=?" + predicate,args);
-        var pregnancies = await _connection.QueryAsync<PatientPregnancy>($"SELECT {ACS_View.Infrastructure.Data.Migrations.LegacyDateSql.Projection<PatientPregnancy>()} FROM PatientPregnancy WHERE UserId=?" + predicate,args);
-        var visits = await _connection.QueryAsync<Visits>($"SELECT {ACS_View.Infrastructure.Data.Migrations.LegacyDateSql.Projection<Visits>()} FROM Visits WHERE UserId=?" + predicate,args);
-        var lines = await _connection.QueryAsync<VisitCareLine>("SELECT vc.* FROM VisitCareLine vc INNER JOIN Visits v ON v.Id=vc.VisitId AND v.UserId=vc.UserId WHERE vc.UserId=?" +
-            (patientId.HasValue ? " AND v.PatientId=?" : ""),args);
-        return new(patients,conditions.ToLookup(c=>c.PatientId ?? 0),benefits.Select(b=>b.PatientId).ToHashSet(),
-            pregnancies.ToLookup(p=>p.PatientId),visits.ToLookup(v=>v.PatientId),lines.ToLookup(l=>l.VisitId));
+        var session = DataChangeTracker.SessionVersion;
+        List<RankedSuggestion> candidates = [];
+        EnsureSession();
+        // The former query traversed the profile/house/family index. Explicitly
+        // keep its order for candidates tied on every business criterion.
+        var eligibleIds = await _connection.QueryScalarsAsync<int>(
+            """
+            SELECT Id FROM Patient
+            WHERE UserId=? AND COALESCE(IsActive,1)=1 AND TerritoryStatus=0
+            ORDER BY HouseId, FamilyId, Id
+            """, user);
+
+        foreach (var ids in eligibleIds.Chunk(128))
+        {
+            EnsureSession();
+            var placeholders = string.Join(",", ids.Select(_ => "?"));
+            var args = new object[] { user }.Concat(ids.Cast<object>()).ToArray();
+            var patients = await _connection.QueryAsync<Patient>(
+                $"SELECT {FollowUpPatientProjection} FROM Patient WHERE UserId=? AND Id IN ({placeholders})",
+                args);
+            if (patients.Count == 0) continue;
+
+            var data = await LoadFollowUpDataAsync(user, patients);
+            await Task.Run(() =>
+            {
+                var byId = patients.ToDictionary(patient => patient.Id);
+                foreach (var id in ids)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (byId.TryGetValue(id, out var patient) &&
+                        BuildSuggestion(patient, data, referenceDate, includeSummary) is { } suggestion)
+                        candidates.Add(suggestion);
+                }
+
+                // The previous winners precede the next batch on a complete tie.
+                if (limit is int take)
+                    candidates = OrderSuggestions(candidates).Take(take).ToList();
+            }, cancellationToken);
+        }
+
+        EnsureSession();
+        var result = await Task.Run(() => (limit.HasValue ? candidates.AsEnumerable() : OrderSuggestions(candidates))
+            .Select(candidate => candidate.Card).ToList(), cancellationToken);
+        EnsureSession();
+        return result;
+
+        void EnsureSession()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (DataChangeTracker.SessionVersion != session || currentUserContext.CurrentUserId != user)
+                throw new OperationCanceledException("O perfil foi alterado durante o cálculo das sugestões.");
+        }
+    }
+
+    private static RankedSuggestion? BuildSuggestion(Patient patient, FollowUpData data, DateTime referenceDate, bool includeSummary)
+    {
+        var summary = BuildSummary(patient, data, referenceDate);
+        var primary = summary.Primary;
+        if (primary is null || summary.Evaluations.All(e => e.Urgency == 0)) return null;
+        var priority = VisitPriorityCalculator.Calculate(summary.Evaluations.Select(e => e.CareLine));
+        var labels = string.Join(", ", summary.Evaluations.Select(e => GetCareLineLabel(e.CareLine.ToString())));
+        var card = new VisitSuggestionDto
+        {
+            PatientId = patient.Id, HouseId = patient.HouseId, FamilyId = patient.FamilyId,
+            PatientName = patient.Name, FamilyName = BuildSuggestionFamilyName(patient),
+            CareLineType = labels,
+            PriorityFactor = priority.Factor, PriorityLabel = priority.Label,
+            RequiredVisits = primary.Required, CompletedVisits = primary.Completed, MissingVisits = primary.Missing,
+            HasNoCompletedVisitsInRecommendedPeriod = primary.Completed == 0,
+            Points = summary.Evaluations.Sum(e => VisitScoringRuleCatalog.GetRule(e.CareLine)!.Points),
+            Reason = labels,
+            DueDate = primary.Deadline, IsOverdue = primary.Status == VisitFollowUpStatus.Overdue,
+            LastVisitDate = summary.LastCompletedVisit, Summary = includeSummary ? summary : null,
+            FollowUpText = $"{primary.StatusText}. {primary.Progress}" +
+                (primary.RecommendedDate.HasValue ? $" Planejamento: {primary.RecommendedDate:dd/MM/yyyy}." : "") +
+                (primary.Deadline.HasValue ? $" Prazo da regra: {primary.Deadline:dd/MM/yyyy}." : "")
+        };
+
+        var actionable = summary.Evaluations.Where(e => e.Urgency > 0 && !e.IsExpiredTemporaryRecommendation);
+        return new RankedSuggestion(card,
+            actionable.Any(e => e.CareLine != VisitCareLineType.NoVulnerability),
+            actionable.Any(e => e.RecommendedDate is null || e.RecommendedDate.Value.Date <= referenceDate.Date),
+            primary.Urgency);
+    }
+
+    private sealed record RankedSuggestion(VisitSuggestionDto Card, bool HasPriority, bool IsEligible, int Urgency);
+
+    private static IOrderedEnumerable<RankedSuggestion> OrderSuggestions(IEnumerable<RankedSuggestion> suggestions) =>
+        suggestions.OrderByDescending(s => s.HasPriority)
+            .ThenByDescending(s => s.IsEligible)
+            .ThenByDescending(s => s.Urgency)
+            .ThenBy(s => s.Card.DueDate ?? DateTime.MaxValue)
+            .ThenByDescending(s => s.Card.PriorityFactor)
+            .ThenByDescending(s => s.Card.Points)
+            .ThenBy(s => s.Card.PatientName);
+
+    private static readonly string FollowUpPatientProjection =
+        $"Id, Name, HouseId, FamilyId, COALESCE({LegacyDateSql.AsTicks("BirthDate")},0) AS BirthDate";
+    private static readonly string FollowUpPregnancyProjection = LegacyDateSql.Projection<PatientPregnancy>();
+    private static readonly string FollowUpVisitDate = LegacyDateSql.AsTicks("VisitDate");
+
+    private async Task<FollowUpData> LoadFollowUpDataAsync(int user, List<Patient> patients)
+    {
+        var args = new object[] { user }.Concat(patients.Select(patient => (object)patient.Id)).ToArray();
+        var placeholders = string.Join(",", patients.Select(_ => "?"));
+        var predicate = $"UserId=? AND PatientId IN ({placeholders})";
+        var conditions = await _connection.QueryAsync<PatientConditions>(
+            $"SELECT PatientId, Description FROM PatientConditions WHERE {predicate}", args);
+        var benefits = await _connection.QueryAsync<PatientBolsaFamilia>(
+            $"SELECT PatientId FROM PatientBolsaFamilia WHERE {predicate}", args);
+        var pregnancies = await _connection.QueryAsync<PatientPregnancy>(
+            $"SELECT {FollowUpPregnancyProjection} FROM PatientPregnancy WHERE {predicate}", args);
+        var visits = await _connection.QueryAsync<Visits>(
+            $"SELECT Id, PatientId, Status, {FollowUpVisitDate} AS VisitDate FROM Visits INDEXED BY IX_Visits_User_PatientDate WHERE {predicate} ORDER BY Visits.VisitDate, Id", args);
+        var lines = await _connection.QueryAsync<VisitCareLine>(
+            $"""
+            SELECT vc.VisitId, vc.CareLineType FROM Visits v INDEXED BY IX_Visits_User_PatientDate
+            CROSS JOIN VisitCareLine vc ON v.Id=vc.VisitId AND v.UserId=vc.UserId
+            WHERE v.UserId=? AND v.PatientId IN ({placeholders})
+            """, args);
+        return new(conditions.ToLookup(c => c.PatientId ?? 0), benefits.Select(b => b.PatientId).ToHashSet(),
+            pregnancies.ToLookup(p => p.PatientId), visits.ToLookup(v => v.PatientId), lines.ToLookup(l => l.VisitId));
     }
 
     private static PatientVisitSummaryDto BuildSummary(Patient patient, FollowUpData data, DateTime referenceDate)
@@ -263,7 +358,7 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
                 birth is null ? "Nascimento ausente ou inconsistente: elegibilidade por idade não avaliada." : "" };
     }
 
-    private sealed record FollowUpData(List<Patient> Patients, ILookup<int,PatientConditions> Conditions,
+    private sealed record FollowUpData(ILookup<int,PatientConditions> Conditions,
         HashSet<int> Benefits, ILookup<int,PatientPregnancy> Pregnancies, ILookup<int,Visits> Visits,
         ILookup<int,VisitCareLine> Lines);
 
@@ -443,22 +538,27 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
 
     public async Task DeleteVisitAsync(int id)
     {
-        if (id <= 0)
+        if (id is 0 or int.MinValue)
         {
-            throw new ArgumentException("O ID da visita deve ser maior que zero.");
+            throw new ArgumentException("O ID da visita é inválido.");
         }
 
         var userId = currentUserContext.RequireCurrentUserId();
         await _connection.RunInTransactionAsync(c=>
         {
+            if (id < 0)
+            {
+                c.Execute("DELETE FROM ExternalVisit WHERE Id=? AND UserId=?", -id, userId);
+                return;
+            }
             c.Execute("DELETE FROM VisitCareLine WHERE VisitId = ? AND UserId = ?",id,userId);
             c.Execute("DELETE FROM Visits WHERE Id = ? AND UserId = ?",id,userId);
         });
         DataChangeTracker.MarkVisitsChanged();
     }
 
-    // Kept for caller compatibility; historical events are retained until explicit deletion.
-    private Task PurgeExpiredVisitsAsync(int userId, DateTime referenceDate) => Task.CompletedTask;
+    private Task PurgeExpiredVisitsAsync(int userId, DateTime referenceDate) =>
+        _connection.RunInTransactionAsync(c => ExternalVisitRetention.Purge(c, userId, referenceDate));
 
     private Task<int> CountVisitsAsync(int userId, DateTime start, DateTime end, VisitStatus? status)
     {
@@ -484,7 +584,7 @@ internal class VisitsService(IDatabaseService db, ICurrentUserContext currentUse
         return _connection.ExecuteScalarAsync<int>(
             """
             SELECT COUNT(DISTINCT v.Id)
-            FROM Visits v
+            FROM Visits v INDEXED BY IX_Visits_User_PatientDate
             INNER JOIN VisitCareLine vc ON vc.UserId = v.UserId AND vc.VisitId = v.Id
             WHERE v.UserId = ?
               AND v.PatientId > 0

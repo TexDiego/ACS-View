@@ -42,6 +42,9 @@ public sealed class ImportHistoryPage : ContentPage, ITabReselectionGuard
                 }
                 var report = JsonSerializer.Deserialize<PatientImportResultDto>(entry.ReportJson) ?? new();
                 var summary = new Label { Text = $"{entry.FileName}\nInício: {FormatDate(entry.StartedAt)}\nFim: {FormatDate(entry.FinishedAt)}\n{entry.Status}\nImportados: {report.ImportedCount} · Mesclados: {report.MergedCount} · Ignorados: {report.IgnoredCount}\nDuplicidades na planilha: {report.DuplicateRowCount} linhas repetidas de {report.DuplicatePatientCount} pacientes (inclui repetições sem alteração)." };
+                var isPhoneImport = entry.ImportType == ACS_View.UseCases.Services.PatientPhoneImportService.ImportType;
+                if (isPhoneImport)
+                    summary.Text = $"Telefones · {entry.FileName}\nFim: {FormatDate(entry.FinishedAt)}\n{entry.Status}\nCadastros atualizados: {report.UpdatedCount} · Sem alteração: {report.Entries.Count(item => item.Status == "Sem alteração")} · Pendências: {report.Entries.Count(item => item.Status == "Pendência")} · Linhas ignoradas: {report.IgnoredCount}";
                 var isBolsaFamilia = report.Entries.Any(item => item.EntityType == "Bolsa Família");
                 if (isBolsaFamilia)
                     summary.Text = $"{entry.FileName}\nInício: {FormatDate(entry.StartedAt)}\nFim: {FormatDate(entry.FinishedAt)}\n{entry.Status}\n" + report.Entries.First(item => item.EntityType == "Bolsa Família").Reason;
@@ -51,7 +54,7 @@ public sealed class ImportHistoryPage : ContentPage, ITabReselectionGuard
                     residences.Include(report.Entries);
                     summary.Text += $"\nResidências identificadas neste arquivo: {residences.ImportedCount} importadas · {residences.UpdatedCount} mescladas · {residences.IgnoredCount} ignoradas/reutilizadas.";
                 }
-                if (!isBolsaFamilia && report.DuplicateDetectionVersion is null)
+                if (!isPhoneImport && !isBolsaFamilia && report.DuplicateDetectionVersion is null)
                     summary.Text += "\nEste relatório não registra a detecção de duplicidades internas da planilha.";
                 // Structured outcomes are authoritative for new imports. Older reports stay readable.
                 var entries = report.Entries.Select(item => (Status: item.Status, Text: item.DisplayText, Duplicate: item.DuplicateOfRowNumber.HasValue))
@@ -61,6 +64,7 @@ public sealed class ImportHistoryPage : ContentPage, ITabReselectionGuard
                         : Enumerable.Empty<(string Status, string Text, bool Duplicate)>()).ToArray();
                 var filter = new Picker { Title = "Filtrar por resultado" };
                 var statuses = new[] { "Todos", "Duplicidade na planilha", "Importado", "Mesclado", "Ignorado", "Pendência", "Vínculo ajustado", "Registro anterior" };
+                if (isPhoneImport) statuses = ["Todos", "Mesclado", "Sem alteração", "Ignorado", "Pendência"];
                 filter.ItemsSource = statuses.Select(status => status == "Todos" ? $"Todos ({entries.Length})" : $"{status} ({entries.Count(item => status == "Duplicidade na planilha" ? item.Duplicate : item.Status == status)})").ToArray();
                 filter.SelectedIndex = 0;
                 var search = new SearchBar { Placeholder = "Buscar cadastro, linha, campo ou motivo" };

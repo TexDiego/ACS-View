@@ -10,10 +10,12 @@ public partial class ImportDataViewModel(
     IPatientImportService patientImportService,
     IHouseImportService houseImportService,
     IImportHistoryService historyService,
-    IBolsaFamiliaImportService bolsaFamiliaImportService) : BaseViewModel
+    IBolsaFamiliaImportService bolsaFamiliaImportService,
+    IPatientPhoneImportService phoneImportService) : BaseViewModel
 {
     [ObservableProperty] private string patientImportSummary = string.Empty;
     [ObservableProperty] private string bolsaFamiliaImportSummary = string.Empty;
+    [ObservableProperty] private string phoneImportSummary = string.Empty;
     [ObservableProperty] private bool isImporting;
     [ObservableProperty] private bool canStartImport = true;
     [ObservableProperty] private bool canCancelImport;
@@ -23,9 +25,66 @@ public partial class ImportDataViewModel(
 
     public ICommand ImportPatientsCommand => new Command(async () => await ImportPatientsAsync());
     public ICommand ImportBolsaFamiliaCommand => new Command(async () => await ImportBolsaFamiliaAsync());
+    public ICommand ImportPhonesCommand => new Command(async () => await ImportPhonesAsync());
     public ICommand CancelImportCommand => new Command(CancelImport);
 
     private CancellationTokenSource? importCancellationTokenSource;
+
+    private async Task ImportPhonesAsync()
+    {
+        if (IsImporting) return;
+        IsImporting = true;
+        CanStartImport = false;
+        PhoneImportSummary = string.Empty;
+        ImportProgress = 0;
+        ImportProgressText = "Selecionando planilha de telefones…";
+        try
+        {
+            var fileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+            {
+                { DevicePlatform.Android, ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"] },
+                { DevicePlatform.WinUI, [".xlsx"] },
+                { DevicePlatform.iOS, ["org.openxmlformats.spreadsheetml.sheet"] },
+                { DevicePlatform.macOS, ["org.openxmlformats.spreadsheetml.sheet"] }
+            });
+            FileResult? file;
+            using (var interaction = (Microsoft.Maui.Controls.Application.Current as ACS_View.Views.App)?.BeginExternalInteraction())
+                file = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "Selecionar Cadastros Detalhados (.xlsx)", FileTypes = fileTypes });
+            if (file is null) return;
+
+            importCancellationTokenSource = new CancellationTokenSource();
+            var token = importCancellationTokenSource.Token;
+            CanCancelImport = true;
+            ImportProgressText = "Conferindo cadastros e importando telefones…";
+            await using var stream = await file.OpenReadAsync();
+            var report = await Task.Run(() => phoneImportService.ImportAsync(stream, file.FileName, token), token);
+            CanCancelImport = false;
+            var pending = report.Entries.Count(item => item.Status == "Pendência");
+            var unchanged = report.Entries.Count(item => item.Status == "Sem alteração");
+            PhoneImportSummary = $"Cadastros atualizados: {report.UpdatedCount} · Sem alteração: {unchanged} · Pendências: {pending} · Linhas ignoradas: {report.IgnoredCount}";
+            ImportProgress = 1;
+            ImportProgressText = "Importação de telefones concluída.";
+            await DisplayAlertAsync(pending > 0 ? "Importação concluída com pendências" : "Importação concluída",
+                PhoneImportSummary + "\nConsulte os detalhes no histórico de importações.", "Voltar");
+        }
+        catch (OperationCanceledException)
+        {
+            ImportProgressText = "Importação de telefones cancelada.";
+            await DisplayAlertAsync("Telefones", ImportProgressText, "Voltar");
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync("Erro", BuildImportErrorMessage("Não foi possível importar os telefones.", ex), "Voltar");
+        }
+        finally
+        {
+            IsImporting = false;
+            CanStartImport = true;
+            CanCancelImport = false;
+            importCancellationTokenSource?.Dispose();
+            importCancellationTokenSource = null;
+        }
+    }
 
     private async Task ImportBolsaFamiliaAsync()
     {

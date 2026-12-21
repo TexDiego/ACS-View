@@ -13,7 +13,7 @@ internal sealed class HistoricalStore(List<MonthlySnapshotDto> data):IMonthlySna
     public Func<Task<List<MonthlySnapshotDto>>>? OnRead;
     public Func<CancellationToken, Task>? OnCheckpoint;
     public Task<List<MonthlySnapshotDto>> ReadClosedAsync(CancellationToken cancellationToken=default)=>OnRead?.Invoke()??Task.FromResult(data);
-    public Task<List<MonthlySnapshotDto>> ReadAvailableAsync(CancellationToken cancellationToken=default)=>ReadClosedAsync(cancellationToken);
+    public Task<List<MonthlySnapshotDto>> ReadAvailableAsync(CancellationToken cancellationToken=default, bool includeExternalVisits=false)=>ReadClosedAsync(cancellationToken);
     public async Task<MonthlyClosingResult> CheckpointAsync(bool authenticatedLogin=false,CancellationToken cancellationToken=default)
     {
         if (OnCheckpoint != null) await OnCheckpoint(cancellationToken);

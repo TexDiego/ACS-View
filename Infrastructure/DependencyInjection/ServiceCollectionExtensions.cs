@@ -111,6 +111,7 @@ public static class ServiceCollectionExtensions
         services.AddTransient<IPatientService, PatientService>();
         services.AddSingleton<IImportHistoryService, ImportHistoryService>();
         services.AddTransient<ISpreadsheetReader, SpreadsheetReader>();
+        services.AddTransient<IPatientPhoneImportService, PatientPhoneImportService>();
         services.AddTransient<IBolsaFamiliaImportService, BolsaFamiliaImportService>();
         services.AddTransient<PatientFamilyLinkResolver>();
         services.AddTransient<IPatientImportService, PatientImportService>();
@@ -139,7 +140,6 @@ public static class ServiceCollectionExtensions
         services.AddTransient<IPatientInfectiousFollowUpService, PatientInfectiousFollowUpService>();
         services.AddTransient<IPatientHealthDataService, PatientHealthDataService>();
         services.AddTransient<PersonsInfoViewModel>();
-        services.AddTransient<Func<PersonsInfoViewModel>>(provider => provider.GetRequiredService<PersonsInfoViewModel>);
         services.AddTransient<ImportDataViewModel>();
         services.AddTransient<DataCleanupViewModel>();
         services.AddTransient<VetorialControlViewModel>();
@@ -163,6 +163,7 @@ public static class ServiceCollectionExtensions
         services.AddTransient<VisitRecordsPage>();
         services.AddTransient<VisitImportService>();
         services.AddTransient<VisitImportViewModel>();
+        services.AddTransient<ExternalVisitService>();
         services.AddTransient<ExternalVisitViewModel>();
         services.AddTransient<VisitImportPage>();
         services.AddTransient<ExternalVisitPage>();

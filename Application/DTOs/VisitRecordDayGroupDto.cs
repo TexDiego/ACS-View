@@ -16,12 +16,12 @@ public sealed class VisitRecordDayGroupDto
             {
                 Date = day.Key,
                 Families = day
-                    .GroupBy(item => new { item.Family.HouseId, item.Family.FamilyId })
+                    .GroupBy(item => new { item.Family.HouseId, item.Family.FamilyId, item.Family.FamilyName })
                     .Select(family => new VisitRecordFamilyGroupDto
                     {
                         HouseId = family.Key.HouseId,
                         FamilyId = family.Key.FamilyId,
-                        FamilyName = family.First().Family.FamilyName,
+                        FamilyName = family.Key.FamilyName,
                         Visits = family.Select(item => item.Visit)
                             .OrderByDescending(visit => visit.VisitDate)
                             .ThenBy(visit => visit.PatientName, StringComparer.CurrentCultureIgnoreCase)

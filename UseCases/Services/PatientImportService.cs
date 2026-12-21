@@ -374,6 +374,11 @@ namespace ACS_View.UseCases.Services
                     await familyLinkResolver.ResolveAsync(rowContexts, columnMap, result,
                         step => Report(progress, readPatientIds.Count, dataRowCount, step), cancellationToken);
                 }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    result.Errors.Add($"A revisão de vínculos familiares foi interrompida: {ex.GetBaseException().Message}");
+                }
                 finally
                 {
                     // Compare saved links even when resolution was interrupted after some writes.

@@ -6,6 +6,12 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="../../Views/PersonsInfoPopupService.cs" />
+    <Compile Include="../../Infrastructure/Services/MemoryDiagnostics.cs" />
+    <Compile Include="../../Application/Interfaces/IPersonsInfoPopupService.cs" />
+    <Compile Include="../../Application/Interfaces/IPopupService.cs" />
+    <Compile Include="../../Application/DTOs/PopupResultDto.cs" />
     <Compile Include="../../Application/State/TransientInputLifecycle.cs" Link="TransientInputLifecycle.cs" />
   </ItemGroup>
 </Project>

@@ -14,10 +14,14 @@
     BackgroundColor="Transparent"
     Padding="0">
 
-    <Grid RowDefinitions="*,Auto" BackgroundColor="Transparent">
+    <Grid
+        RowDefinitions="*,Auto"
+        BackgroundColor="Transparent">
+
         <BoxView
             Grid.Row="0"
             BackgroundColor="Transparent">
+
             <BoxView.GestureRecognizers>
                 <TapGestureRecognizer Tapped="TopOverlay_Tapped"/>
             </BoxView.GestureRecognizers>
@@ -30,8 +34,12 @@
             BackgroundColor="{AppThemeBinding Light={StaticResource Surface}, Dark={StaticResource DarkSurface}}"
             VerticalOptions="End">
 
-            <ScrollView MaximumHeightRequest="620">
+            <ScrollView
+                MaximumHeightRequest="620"
+                VerticalScrollBarVisibility="Never">
+
                 <VerticalStackLayout Spacing="12">
+
                     <BoxView
                         WidthRequest="44"
                         HeightRequest="4"
@@ -39,11 +47,26 @@
                         HorizontalOptions="Center"
                         Color="{AppThemeBinding Light={StaticResource BorderSoft}, Dark={StaticResource DarkBorderSoft}}"/>
 
-                    <Label Text="Gestante / Puérpera" Style="{StaticResource SectionTitle}" HorizontalOptions="Center"/>
+                    <Label
+                        Text="Gestante / Puérpera"
+                        Style="{StaticResource SectionTitle}"
+                        HorizontalOptions="Center"/>
 
-                    <Grid ColumnDefinitions="*,auto" RowDefinitions="auto,auto" ColumnSpacing="10" RowSpacing="8">
-                        <Label Text="Informar DUM" Style="{StaticResource FieldLabel}" VerticalOptions="Center"/>
-                        <CheckBox Grid.Column="1" IsChecked="{Binding HasLastMenstrualPeriod, Mode=TwoWay}"/>
+                    <Grid
+                        ColumnDefinitions="*,auto"
+                        RowDefinitions="auto,auto"
+                        ColumnSpacing="10"
+                        RowSpacing="8">
+
+                        <Label
+                            Text="Informar DUM"
+                            Style="{StaticResource FieldLabel}"
+                            VerticalOptions="Center"/>
+
+                        <CheckBox
+                            Grid.Column="1"
+                            IsChecked="{Binding HasLastMenstrualPeriod, Mode=TwoWay}"/>
+
                         <DatePicker
                             Grid.Row="1"
                             Grid.ColumnSpan="2"
@@ -52,9 +75,21 @@
                             IsVisible="{Binding HasLastMenstrualPeriod}"/>
                     </Grid>
 
-                    <Grid ColumnDefinitions="*,auto" RowDefinitions="auto,auto" ColumnSpacing="10" RowSpacing="8">
-                        <Label Text="Informar DPP" Style="{StaticResource FieldLabel}" VerticalOptions="Center"/>
-                        <CheckBox Grid.Column="1" IsChecked="{Binding HasExpectedBirthDate, Mode=TwoWay}"/>
+                    <Grid
+                        ColumnDefinitions="*,auto"
+                        RowDefinitions="auto,auto"
+                        ColumnSpacing="10"
+                        RowSpacing="8">
+
+                        <Label
+                            Text="Informar DPP"
+                            Style="{StaticResource FieldLabel}"
+                            VerticalOptions="Center"/>
+
+                        <CheckBox
+                            Grid.Column="1"
+                            IsChecked="{Binding HasExpectedBirthDate, Mode=TwoWay}"/>
+
                         <DatePicker
                             Grid.Row="1"
                             Grid.ColumnSpan="2"
@@ -63,29 +98,58 @@
                             IsVisible="{Binding HasExpectedBirthDate}"/>
                     </Grid>
 
-                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                    <Grid
+                        ColumnDefinitions="*,*"
+                        ColumnSpacing="8">
+
                         <Border Style="{StaticResource FieldBorder}">
                             <VerticalStackLayout Spacing="2">
-                                <Label Text="Idade gestacional" Style="{StaticResource FieldLabel}"/>
-                                <Label Text="{Binding GestationalAgeText}" FontAttributes="Bold"/>
+                                <Label
+                                    Text="Idade gestacional"
+                                    Style="{StaticResource FieldLabel}"/>
+
+                                <Label
+                                    Text="{Binding GestationalAgeText}"
+                                    FontAttributes="Bold"/>
                             </VerticalStackLayout>
                         </Border>
-                        <Border Grid.Column="1" Style="{StaticResource FieldBorder}">
+
+                        <Border
+                            Grid.Column="1"
+                            Style="{StaticResource FieldBorder}">
+
                             <VerticalStackLayout Spacing="2">
-                                <Label Text="Trimestre" Style="{StaticResource FieldLabel}"/>
-                                <Label Text="{Binding TrimesterText}" FontAttributes="Bold"/>
+                                <Label
+                                    Text="Trimestre"
+                                    Style="{StaticResource FieldLabel}"/>
+
+                                <Label
+                                    Text="{Binding TrimesterText}"
+                                    FontAttributes="Bold"/>
                             </VerticalStackLayout>
                         </Border>
                     </Grid>
 
                     <Border Style="{StaticResource FieldBorder}">
-                        <Grid RowDefinitions="auto,auto" ColumnDefinitions="*,auto" ColumnSpacing="8" RowSpacing="8">
-                            <Label Text="Filhos informados" Style="{StaticResource FieldLabel}" VerticalOptions="Center"/>
+                        <Grid
+                            RowDefinitions="auto,auto"
+                            ColumnDefinitions="*,auto"
+                            ColumnSpacing="8"
+                            RowSpacing="8">
+
+                            <Label
+                                Text="Filhos informados"
+                                Style="{StaticResource FieldLabel}"
+                                VerticalOptions="Center"/>
+
                             <Entry
                                 Grid.Column="1"
                                 WidthRequest="84"
                                 Keyboard="Numeric"
+                                HorizontalTextAlignment="Center"
+                                VerticalTextAlignment="Center"
                                 Text="{Binding InformedChildrenCountText, Mode=TwoWay}"/>
+
                             <Button
                                 Grid.Row="1"
                                 Grid.ColumnSpan="2"
@@ -97,13 +161,20 @@
 
                     <Border Style="{StaticResource FieldBorder}">
                         <VerticalStackLayout Spacing="8">
-                            <Label Text="Risco gestacional" Style="{StaticResource FieldLabel}"/>
-                            <Picker ItemsSource="{Binding RiskOptions}" SelectedItem="{Binding SelectedRisk, Mode=TwoWay}"/>
+                            <Label
+                                Text="Risco gestacional"
+                                Style="{StaticResource FieldLabel}"/>
+
+                            <Picker
+                                ItemsSource="{Binding RiskOptions}"
+                                SelectedItem="{Binding SelectedRisk, Mode=TwoWay}"/>
+
                             <Button
                                 Text="{Binding SuggestedRiskText, StringFormat='Sugestão: {0}'}"
                                 Style="{StaticResource GhostButton}"
                                 IsVisible="{Binding ShowRiskSuggestion}"
                                 Command="{Binding ApplyRiskSuggestionCommand}"/>
+
                             <Label
                                 Text="{Binding SuggestionReasonsText}"
                                 IsVisible="{Binding ShowRiskSuggestion}"
@@ -114,37 +185,80 @@
 
                     <Border Style="{StaticResource FieldBorder}">
                         <VerticalStackLayout Spacing="8">
-                            <Label Text="Status" Style="{StaticResource FieldLabel}"/>
-                            <Picker ItemsSource="{Binding StatusOptions}" SelectedItem="{Binding SelectedStatus, Mode=TwoWay}"/>
-                            <Button Text="Registrar fim da gestação" Style="{StaticResource GhostButton}" Command="{Binding MarkEndedCommand}"/>
+                            <Label
+                                Text="Status"
+                                Style="{StaticResource FieldLabel}"/>
+
+                            <Picker
+                                ItemsSource="{Binding StatusOptions}"
+                                SelectedItem="{Binding SelectedStatus, Mode=TwoWay}"/>
+
+                            <Button
+                                Text="Registrar fim da gestação"
+                                Style="{StaticResource GhostButton}"
+                                Command="{Binding MarkEndedCommand}"/>
                         </VerticalStackLayout>
                     </Border>
 
-                    <VerticalStackLayout Spacing="10" IsVisible="{Binding ShowEndFields}">
+                    <VerticalStackLayout
+                        Spacing="10"
+                        IsVisible="{Binding ShowEndFields}">
+
                         <Border Style="{StaticResource FieldBorder}">
+
                             <VerticalStackLayout>
-                                <Label Text="Data do parto ou encerramento" Style="{StaticResource FieldLabel}"/>
-                                <DatePicker Date="{Binding EndedAt, Mode=TwoWay}" Format="dd/MM/yyyy"/>
+                                <Label
+                                    Text="Data do parto ou encerramento"
+                                    Style="{StaticResource FieldLabel}"/>
+
+                                <DatePicker
+                                    Date="{Binding EndedAt, Mode=TwoWay}"
+                                    Format="dd/MM/yyyy"/>
                             </VerticalStackLayout>
                         </Border>
+
                         <Border Style="{StaticResource FieldBorder}">
                             <VerticalStackLayout>
-                                <Label Text="Tipo de encerramento" Style="{StaticResource FieldLabel}"/>
-                                <Picker ItemsSource="{Binding EndTypeOptions}" SelectedItem="{Binding SelectedEndType, Mode=TwoWay}"/>
+                                <Label
+                                    Text="Tipo de encerramento"
+                                    Style="{StaticResource FieldLabel}"/>
+
+                                <Picker
+                                    ItemsSource="{Binding EndTypeOptions}"
+                                    SelectedItem="{Binding SelectedEndType, Mode=TwoWay}"/>
                             </VerticalStackLayout>
                         </Border>
                     </VerticalStackLayout>
 
                     <Border Style="{StaticResource FieldBorder}">
                         <VerticalStackLayout Spacing="6">
-                            <Label Text="Observações" Style="{StaticResource FieldLabel}"/>
-                            <Editor Text="{Binding Notes, Mode=TwoWay}" MaxLength="300" AutoSize="TextChanges"/>
+                            <Label
+                                Text="Observações"
+                                Style="{StaticResource FieldLabel}"/>
+
+                            <Editor
+                                Text="{Binding Notes, Mode=TwoWay}"
+                                MaxLength="300"
+                                AutoSize="TextChanges"/>
                         </VerticalStackLayout>
                     </Border>
 
-                    <Grid ColumnDefinitions="{OnPlatform Default='*,*', WinUI='Auto,Auto'}" ColumnSpacing="10" Margin="0,0,0,30" HorizontalOptions="{OnPlatform Default=Fill, WinUI=End}">
-                        <Button Text="Cancelar" Style="{StaticResource GhostButton}" Clicked="CancelButton_Clicked"/>
-                        <Button Grid.Column="1" Text="Salvar" Style="{StaticResource Buttons}" Clicked="SaveButton_Clicked"/>
+                    <Grid
+                        ColumnDefinitions="{OnPlatform Default='*,*', WinUI='Auto,Auto'}"
+                        ColumnSpacing="10"
+                        Margin="0,0,0,30"
+                        HorizontalOptions="{OnPlatform Default=Fill, WinUI=End}">
+
+                        <Button
+                            Text="Cancelar"
+                            Style="{StaticResource GhostButton}"
+                            Clicked="CancelButton_Clicked"/>
+
+                        <Button
+                            Grid.Column="1"
+                            Text="Salvar"
+                            Style="{StaticResource Buttons}"
+                            Clicked="SaveButton_Clicked"/>
                     </Grid>
                 </VerticalStackLayout>
             </ScrollView>

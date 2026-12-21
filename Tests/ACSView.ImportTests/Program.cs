@@ -365,6 +365,8 @@ var normalizedRepository = Proxy.For<IPatientRepository>((method, args) => metho
 });
 Task StoreNormalizedPatient(Patient value)
 {
+    if (value.Id == 602)
+        return Task.FromException(new InvalidOperationException("Falha sintética no vínculo de cadastro fora da planilha."));
     patientWrites++;
     storedPatients.RemoveAll(p => p.Id == value.Id);
     storedPatients.Add(CopyStoredPatient(value));
@@ -401,6 +403,26 @@ var automaticLink = await ImportNormalized([["nome", "cns"], ["João Oliveira", 
 Check(automaticLink.IgnoredCount == 1 && automaticLink.MergedCount == 0 && storedPatients.Single(p => p.Id == 600).MotherPatientId == 601 &&
     automaticLink.Entries.Any(e => e.Status == "Vínculo ajustado"),
     "Vínculo inferido com dados já existentes é auditado separadamente e não transforma linha sem novidades em mesclada");
+
+storedPatients.Add(new()
+{
+    Id = 602, Name = "Cadastro anterior", MotherName = "Maria Oliveira",
+    SusNumber = "930", BirthDate = new DateTime(2001, 1, 1)
+});
+storedPatients.Add(new()
+{
+    Id = 603, Name = "Cadastro seguinte", MotherName = "Maria Oliveira",
+    SusNumber = "931", BirthDate = new DateTime(2002, 1, 1)
+});
+var partialSpreadsheet = await ImportNormalized(
+    [["nome", "cns", "observacao"], ["João Oliveira", "910", "Observação D"]], resolveLinks: true);
+Check(partialSpreadsheet.MergedCount == 1 && partialSpreadsheet.IdentifiedPatientIds.SetEquals([600]) &&
+    storedPatients.Single(p => p.Id == 600).Observacao.Contains("Observação D") &&
+    storedPatients.Single(p => p.Id == 602).MotherPatientId is null &&
+    storedPatients.Single(p => p.Id == 603).MotherPatientId == 601 &&
+    partialSpreadsheet.Errors.Any(error => error.Contains("Cadastro #602") && error.Contains("Falha sintética no vínculo")) &&
+    history.Last().Status == "Concluída com pendências",
+    "Falha ao vincular cadastro fora da planilha é registrada e o cadastro seguinte é processado");
 Console.WriteLine("Normalized patient comparison checks passed.");
 
 // Reconciliation consumes identity evidence, never family-link audit events.

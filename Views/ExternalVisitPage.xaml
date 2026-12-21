@@ -2,51 +2,161 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:vm="clr-namespace:ACS_View.ViewModels"
-             xmlns:entity="clr-namespace:ACS_View.Domain.Entities"
-             x:Class="ACS_View.Views.ExternalVisitPage" x:DataType="vm:ExternalVisitViewModel"
-             Style="{StaticResource PageBackground}" Title="Registrar visita externa">
-    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8" Padding="{StaticResource PagePadding}">
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <SearchBar Placeholder="Pesquisar nome ou CNS" Text="{Binding Search}" />
-            <Button Grid.Column="1" Text="Novo cadastro" Command="{Binding NewCommand}" />
-        </Grid>
-        <CollectionView Grid.Row="1" ItemsSource="{Binding Results}" SelectedItem="{Binding Selected}" SelectionMode="Single"
-                        EmptyView="Pesquise o paciente ou crie um cadastro fora de área.">
-            <CollectionView.ItemTemplate>
-                <DataTemplate x:DataType="entity:Patient">
-                    <VerticalStackLayout Padding="8" Spacing="4">
-                        <Label Text="{Binding Name}" FontAttributes="Bold" />
-                        <Label Text="{Binding BirthDate, StringFormat='{0:dd/MM/yyyy}'}" />
-                    </VerticalStackLayout>
-                </DataTemplate>
-            </CollectionView.ItemTemplate>
-        </CollectionView>
-        <VerticalStackLayout Grid.Row="2" Spacing="6">
+             x:Class="ACS_View.Views.ExternalVisitPage"
+             x:DataType="vm:ExternalVisitViewModel"
+             Style="{StaticResource PageBackground}"
+             Title="Visitas externas">
+
+    <Grid
+        Padding="{StaticResource PagePadding}"
+        RowDefinitions="Auto,*"
+        RowSpacing="8">
+
+        <VerticalStackLayout Spacing="4">
+
             <Label Text="{Binding Message}" />
-            <ActivityIndicator IsVisible="{Binding Busy}" IsRunning="{Binding Busy}" />
-            <VerticalStackLayout IsVisible="{Binding HasSelected}" Spacing="6">
-                <Label Text="{Binding Selected.Name}" FontAttributes="Bold" />
-                <Button Text="Editar dados e saúde" Command="{Binding EditCommand}" />
-                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                    <DatePicker Date="{Binding Date}" MinimumDate="{Binding EarliestDate}" MaximumDate="{Binding Today}" />
-                    <Picker Grid.Column="1" Title="Desfecho" ItemsSource="{Binding Outcomes}" SelectedItem="{Binding Outcome}" />
-                </Grid>
-                <Editor Placeholder="Observações da visita" Text="{Binding Notes}" MaxLength="4000" />
-                <Button Text="Registrar visita" Command="{Binding RegisterCommand}" />
-            </VerticalStackLayout>
+
+            <ActivityIndicator
+                IsVisible="{Binding Busy}"
+                IsRunning="{Binding Busy}" />
         </VerticalStackLayout>
-        <ScrollView Grid.RowSpan="3" IsVisible="{Binding Creating}" BackgroundColor="{AppThemeBinding Light=White, Dark=#202020}">
-            <VerticalStackLayout Padding="16" Spacing="8">
-                <Label Text="Cadastro fora de área" FontAttributes="Bold" />
-                <Label Text="{Binding Message}" />
-                <Entry Placeholder="Nome completo" Text="{Binding Draft.Name}" MaxLength="200" />
-                <Entry Placeholder="CNS" Text="{Binding Draft.SusNumber}" Keyboard="Numeric" MaxLength="24" />
+
+        <Grid
+            Grid.Row="1"
+            IsVisible="{Binding ShowingList}"
+            RowDefinitions="Auto,Auto,*"
+            RowSpacing="8">
+
+            <Grid
+                ColumnDefinitions="*,Auto"
+                ColumnSpacing="8">
+
+                <SearchBar
+                    Placeholder="Buscar por nome ou endereço"
+                    Text="{Binding Search}" />
+
+                <Button
+                    Grid.Column="1"
+                    Text="Nova visita"
+                    Command="{Binding NewCommand}" />
+            </Grid>
+
+            <Label
+                Grid.Row="1"
+                Text="{Binding Summary}"
+                LineBreakMode="WordWrap" />
+
+            <CollectionView
+                Grid.Row="2"
+                ItemsSource="{Binding Results}"
+                EmptyView="Nenhuma visita externa encontrada.">
+
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ExternalVisitListItem">
+
+                        <Grid
+                            ColumnDefinitions="*,Auto"
+                            Padding="8"
+                            ColumnSpacing="8">
+
+                            <VerticalStackLayout>
+                                <Label Text="{Binding Name}" FontAttributes="Bold" />
+                                <Label Text="{Binding Subtitle}" />
+                            </VerticalStackLayout>
+
+                            <Button
+                                Grid.Column="1"
+                                Text="Detalhes"
+                                Command="{Binding Source={RelativeSource AncestorType={x:Type vm:ExternalVisitViewModel}}, Path=ShowDetailsCommand}"
+                                CommandParameter="{Binding .}" />
+                        </Grid>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+        </Grid>
+
+        <ScrollView
+            Grid.Row="1"
+            IsVisible="{Binding Creating}">
+
+            <VerticalStackLayout Spacing="8">
+
+                <Entry
+                    Placeholder="Nome completo"
+                    Text="{Binding Draft.Name}"
+                    MaxLength="200" />
+
+                <Entry
+                    Placeholder="Endereço visitado"
+                    Text="{Binding Draft.Address}"
+                    MaxLength="400" />
+
                 <Label Text="Data de nascimento" />
-                <DatePicker Date="{Binding DraftBirth}" MaximumDate="{Binding Today}" />
-                <Picker Title="Sexo" ItemsSource="{Binding SexOptions}" SelectedItem="{Binding Draft.Sexo}" />
-                <Entry Placeholder="Endereço informado" Text="{Binding Draft.SupplementalAddress}" MaxLength="400" />
-                <Button Text="Criar cadastro" Command="{Binding CreateCommand}" />
-                <Button Text="Voltar à pesquisa" Command="{Binding CancelCreationCommand}" />
+
+                <DatePicker
+                    Date="{Binding Draft.BirthDate}"
+                    MaximumDate="{Binding Today}"
+                    Format="dd/MM/yyyy"/>
+
+                <Label Text="Data da visita (obrigatória)" />
+
+                <DatePicker
+                    Date="{Binding VisitDate}"
+                    MinimumDate="{Binding EarliestDate}"
+                    MaximumDate="{Binding Today}"
+                    Format="dd/MM/yyyy"/>
+
+                <Picker
+                    Title="Desfecho"
+                    ItemsSource="{Binding Outcomes}"
+                    SelectedItem="{Binding Outcome}" />
+
+                <Label
+                    Text="Indicadores informados na visita"
+                    FontAttributes="Bold" />
+
+                <HorizontalStackLayout>
+                    <CheckBox IsChecked="{Binding Draft.Hypertension}" />
+                    <Label Text="Hipertensão" VerticalOptions="Center" />
+                </HorizontalStackLayout>
+
+                <HorizontalStackLayout>
+                    <CheckBox IsChecked="{Binding Draft.Diabetes}" />
+                    <Label Text="Diabetes" VerticalOptions="Center" />
+                </HorizontalStackLayout>
+
+                <HorizontalStackLayout>
+                    <CheckBox IsChecked="{Binding Draft.Pregnancy}" />
+                    <Label Text="Gestação" VerticalOptions="Center" />
+                </HorizontalStackLayout>
+
+                <HorizontalStackLayout>
+                    <CheckBox IsChecked="{Binding Draft.Postpartum}" />
+                    <Label Text="Puerpério" VerticalOptions="Center" />
+                </HorizontalStackLayout>
+
+                <HorizontalStackLayout>
+                    <CheckBox IsChecked="{Binding Draft.BolsaFamilia}" />
+                    <Label Text="Bolsa Família" VerticalOptions="Center" />
+                </HorizontalStackLayout>
+
+                <HorizontalStackLayout>
+                    <CheckBox IsChecked="{Binding Draft.Bpc}" />
+                    <Label Text="BPC" VerticalOptions="Center" />
+                </HorizontalStackLayout>
+
+                <Editor
+                    Placeholder="Observações da visita"
+                    Text="{Binding Draft.Notes}"
+                    MaxLength="4000" />
+
+                <Button
+                    Text="Registrar visita"
+                    Command="{Binding RegisterCommand}" />
+
+                <Button
+                    Text="Cancelar"
+                    Command="{Binding CancelCreationCommand}" />
             </VerticalStackLayout>
         </ScrollView>
     </Grid>

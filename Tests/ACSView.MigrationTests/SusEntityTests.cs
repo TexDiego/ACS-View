@@ -69,6 +69,16 @@ internal static class SusEntityTests
             check((await service.GetNumbersAsync(patient.Id)).Count == 3, "SUS migration is idempotent");
             var loaded = (await patients.GetByIdAsync(patient.Id))!;
             check(loaded.SusNumbers.Contains("666666666666666"), "Patient reads entity numbers beyond legacy text");
+            var inResidence = await patients.GetByHouseIdAsync(loaded.HouseId);
+            var inFamily = await patients.GetByFamilyAndHouseIdAsync(loaded.FamilyId, loaded.HouseId);
+            check(inResidence!.Single(p => p.Id == loaded.Id).SusNumbers.SequenceEqual(loaded.SusNumbers) &&
+                inFamily!.Single(p => p.Id == loaded.Id).SusNumbers.SequenceEqual(loaded.SusNumbers),
+                "Batch CNS hydration preserves the patient numbers in both residence and family queries");
+            context.SetCurrentUser(2);
+            check((await patients.GetByHouseIdAsync(loaded.HouseId))?.Count == 0 &&
+                (await patients.GetByFamilyAndHouseIdAsync(loaded.FamilyId, loaded.HouseId))?.Count == 0,
+                "Residence and family CNS hydration do not return patients from another profile");
+            context.SetCurrentUser(1);
             loaded.Name = "Synthetic changed name"; await patients.UpdateAsync(loaded);
             check((await service.GetNumbersAsync(patient.Id)).Count == 3, "Unrelated patient edit retains all entity numbers");
             check(await c.ExecuteScalarAsync<string>("PRAGMA integrity_check") == "ok" && (await c.QueryAsync<Fk>("PRAGMA foreign_key_check")).Count == 0, "SUS integration preserves SQLite integrity and ownership references");

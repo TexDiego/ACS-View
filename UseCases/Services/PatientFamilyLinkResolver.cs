@@ -119,6 +119,7 @@ internal sealed class PatientFamilyLinkResolver(
 
         reportStep("Resolvendo vínculos familiares");
         var nextFamilyIdByHouse = new Dictionary<int, int>();
+        var failedPatientIds = new HashSet<int>();
         var importedResponsibleContexts = rowContexts
             .Where(context => context.IsFamilyResponsible)
             .ToList();
@@ -126,27 +127,53 @@ internal sealed class PatientFamilyLinkResolver(
         foreach (var context in importedResponsibleContexts)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await EnsureResponsibleFamilyAsync(context.Patient, columnMap, nextFamilyIdByHouse);
+            if (failedPatientIds.Contains(context.Patient.Id)) continue;
+
+            var previousLinks = new PatientLinks(context.Patient);
+            try
+            {
+                await EnsureResponsibleFamilyAsync(context.Patient, columnMap, nextFamilyIdByHouse);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                previousLinks.Restore(context.Patient);
+                failedPatientIds.Add(context.Patient.Id);
+                result.Errors.Add($"{RowLabel(context)}: {context.Patient.Name}: ajuste de vínculo familiar pulado. {ex.GetBaseException().Message}");
+            }
         }
 
         var indexes = BuildPatientIndexes(allPatients, rowContexts);
         foreach (var context in rowContexts)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var resolution = await ResolveResponsibleAsync(
-                context, columnMap, indexes, rowContexts, houses, nextFamilyIdByHouse);
+            if (failedPatientIds.Contains(context.Patient.Id)) continue;
 
-            if (resolution.Changed)
+            var previousLinks = new PatientLinks(context.Patient);
+            try
             {
-                await patientService.UpdatePatient(context.Patient);
-                result.Details.Add($"{RowLabel(context)}: {context.Patient.Name}: família {context.Patient.FamilyId}, responsável #{context.Patient.FamilyResponsiblePatientId} associados.");
+                var resolution = await ResolveResponsibleAsync(
+                    context, columnMap, indexes, rowContexts, houses, nextFamilyIdByHouse);
+
+                if (resolution.Changed)
+                {
+                    await patientService.UpdatePatient(context.Patient);
+                    result.Details.Add($"{RowLabel(context)}: {context.Patient.Name}: família {context.Patient.FamilyId}, responsável #{context.Patient.FamilyResponsiblePatientId} associados.");
+                }
+                if (resolution.PendingReason is { } pendingReason)
+                    result.Errors.Add($"{(resolution.ResidenceConflict ? context.Patient.Name : $"{RowLabel(context)}: {context.Patient.Name}")}: responsável CNS '{context.FamilyResponsibleSus}' não associado: {pendingReason}");
+                if (context.RowNumber > 0 && context.Patient.HouseId > 0 && context.Patient.FamilyId <= 0)
+                    result.Errors.Add($"{RowLabel(context)}: {context.Patient.Name}: residência vinculada, mas família não identificada. Confira o responsável familiar; o cadastro está disponível na métrica 'Pacientes com residência sem família'.");
+                if (context.IsFamilyResponsible && context.Patient.FamilyId <= 0)
+                    result.Errors.Add($"{RowLabel(context)}: {context.Patient.Name}: responsável identificado, família pendente de residência.");
             }
-            if (resolution.PendingReason is { } pendingReason)
-                result.Errors.Add($"{(resolution.ResidenceConflict ? context.Patient.Name : $"{RowLabel(context)}: {context.Patient.Name}")}: responsável CNS '{context.FamilyResponsibleSus}' não associado: {pendingReason}");
-            if (context.RowNumber > 0 && context.Patient.HouseId > 0 && context.Patient.FamilyId <= 0)
-                result.Errors.Add($"{RowLabel(context)}: {context.Patient.Name}: residência vinculada, mas família não identificada. Confira o responsável familiar; o cadastro está disponível na métrica 'Pacientes com residência sem família'.");
-            if (context.IsFamilyResponsible && context.Patient.FamilyId <= 0)
-                result.Errors.Add($"{RowLabel(context)}: {context.Patient.Name}: responsável identificado, família pendente de residência.");
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                previousLinks.Restore(context.Patient);
+                failedPatientIds.Add(context.Patient.Id);
+                result.Errors.Add($"{RowLabel(context)}: {context.Patient.Name}: ajuste de vínculo familiar pulado. {ex.GetBaseException().Message}");
+            }
         }
 
         indexes = BuildPatientIndexes(allPatients, rowContexts);
@@ -156,37 +183,50 @@ internal sealed class PatientFamilyLinkResolver(
         foreach (var context in rowContexts)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var changed = false;
+            if (failedPatientIds.Contains(context.Patient.Id)) continue;
 
-            if (ShouldSetNullableLink(context.Patient.MotherPatientId, columnMap.OverwriteExistingFamilyLinks))
+            var previousLinks = new PatientLinks(context.Patient);
+            try
             {
-                var mother = ResolveParent(context.Patient, context.MotherName, ParentKind.Mother, indexes, contextsByPatientId, columnMap);
-                if (mother != null && context.Patient.MotherPatientId != mother.Id)
+                var changed = false;
+
+                if (ShouldSetNullableLink(context.Patient.MotherPatientId, columnMap.OverwriteExistingFamilyLinks))
                 {
-                    context.Patient.MotherPatientId = mother.Id;
-                    changed = true;
+                    var mother = ResolveParent(context.Patient, context.MotherName, ParentKind.Mother, indexes, contextsByPatientId, columnMap);
+                    if (mother != null && context.Patient.MotherPatientId != mother.Id)
+                    {
+                        context.Patient.MotherPatientId = mother.Id;
+                        changed = true;
+                    }
                 }
-            }
 
-            if (ShouldSetNullableLink(context.Patient.FatherPatientId, columnMap.OverwriteExistingFamilyLinks))
-            {
-                var father = ResolveParent(context.Patient, context.FatherName, ParentKind.Father, indexes, contextsByPatientId, columnMap);
-                if (father != null && context.Patient.FatherPatientId != father.Id)
+                if (ShouldSetNullableLink(context.Patient.FatherPatientId, columnMap.OverwriteExistingFamilyLinks))
                 {
-                    context.Patient.FatherPatientId = father.Id;
-                    changed = true;
+                    var father = ResolveParent(context.Patient, context.FatherName, ParentKind.Father, indexes, contextsByPatientId, columnMap);
+                    if (father != null && context.Patient.FatherPatientId != father.Id)
+                    {
+                        context.Patient.FatherPatientId = father.Id;
+                        changed = true;
+                    }
                 }
-            }
 
-            if (changed)
-            {
-                await patientService.UpdatePatient(context.Patient);
-                result.Details.Add($"{RowLabel(context)}: {context.Patient.Name}: mãe #{context.Patient.MotherPatientId}, pai #{context.Patient.FatherPatientId} associados.");
+                if (changed)
+                {
+                    await patientService.UpdatePatient(context.Patient);
+                    result.Details.Add($"{RowLabel(context)}: {context.Patient.Name}: mãe #{context.Patient.MotherPatientId}, pai #{context.Patient.FatherPatientId} associados.");
+                }
+                if (!string.IsNullOrWhiteSpace(context.MotherName) && context.Patient.MotherPatientId is null or <= 0)
+                    result.Errors.Add($"{RowLabel(context)}: {context.Patient.Name}: mãe '{context.MotherName}' não associada; cadastro ausente, ambíguo ou idade incompatível.");
+                if (!string.IsNullOrWhiteSpace(context.FatherName) && context.Patient.FatherPatientId is null or <= 0)
+                    result.Errors.Add($"{RowLabel(context)}: {context.Patient.Name}: pai '{context.FatherName}' não associado; cadastro ausente, ambíguo ou idade incompatível.");
             }
-            if (!string.IsNullOrWhiteSpace(context.MotherName) && context.Patient.MotherPatientId is null or <= 0)
-                result.Errors.Add($"{RowLabel(context)}: {context.Patient.Name}: mãe '{context.MotherName}' não associada; cadastro ausente, ambíguo ou idade incompatível.");
-            if (!string.IsNullOrWhiteSpace(context.FatherName) && context.Patient.FatherPatientId is null or <= 0)
-                result.Errors.Add($"{RowLabel(context)}: {context.Patient.Name}: pai '{context.FatherName}' não associado; cadastro ausente, ambíguo ou idade incompatível.");
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                previousLinks.Restore(context.Patient);
+                failedPatientIds.Add(context.Patient.Id);
+                result.Errors.Add($"{RowLabel(context)}: {context.Patient.Name}: ajuste de vínculo familiar pulado. {ex.GetBaseException().Message}");
+            }
         }
     }
 
@@ -213,6 +253,25 @@ internal sealed class PatientFamilyLinkResolver(
         if (changed)
         {
             await patientService.UpdatePatient(responsible);
+        }
+    }
+
+    private readonly record struct PatientLinks(
+        int HouseId, int FamilyId, int? ResponsibleId, string? ResponsibleSus, int? MotherId, int? FatherId)
+    {
+        public PatientLinks(Patient patient) : this(patient.HouseId, patient.FamilyId,
+            patient.FamilyResponsiblePatientId, patient.FamilyResponsibleSus, patient.MotherPatientId, patient.FatherPatientId)
+        {
+        }
+
+        public void Restore(Patient patient)
+        {
+            patient.HouseId = HouseId;
+            patient.FamilyId = FamilyId;
+            patient.FamilyResponsiblePatientId = ResponsibleId;
+            patient.FamilyResponsibleSus = ResponsibleSus;
+            patient.MotherPatientId = MotherId;
+            patient.FatherPatientId = FatherId;
         }
     }
 
@@ -276,11 +335,20 @@ internal sealed class PatientFamilyLinkResolver(
 
         if (responsible.FamilyId <= 0)
         {
-            responsible.HouseId = responsibleHouseId;
-            responsible.FamilyId = await GetNextFamilyIdAsync(responsible.HouseId, nextFamilyIdByHouse);
-            responsible.FamilyResponsiblePatientId = responsible.Id;
-            responsible.FamilyResponsibleSus = responsible.PrimarySusNumber;
-            await patientService.UpdatePatient(responsible);
+            var previousLinks = new PatientLinks(responsible);
+            try
+            {
+                responsible.HouseId = responsibleHouseId;
+                responsible.FamilyId = await GetNextFamilyIdAsync(responsible.HouseId, nextFamilyIdByHouse);
+                responsible.FamilyResponsiblePatientId = responsible.Id;
+                responsible.FamilyResponsibleSus = responsible.PrimarySusNumber;
+                await patientService.UpdatePatient(responsible);
+            }
+            catch
+            {
+                previousLinks.Restore(responsible);
+                throw;
+            }
         }
         if (context.Patient.HouseId <= 0) { context.Patient.HouseId = responsible.HouseId; changed = true; }
         if (context.Patient.FamilyResponsiblePatientId != responsible.Id)

@@ -85,5 +85,25 @@ internal static class HealthMonitoringTests
         otherSession.Dispose(); closeRelease.SetResult(3); failed = false;
         try { await closing; } catch(OperationCanceledException) { failed = true; }
         check(failed, "Health: closing discards outstanding SQLite results");
+        using var draining = new PatientHealthSession(3, 1, () => true);
+        var readEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var readCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reading = draining.GetAsync<int>("pending", async token =>
+        {
+            using var registration = token.Register(() => readCanceled.TrySetResult());
+            readEntered.SetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            return 0;
+        });
+        await readEntered.Task;
+        var lifetimeToken = draining.Token;
+        draining.Dispose();
+        await readCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        failed = false;
+        try { await reading.WaitAsync(TimeSpan.FromSeconds(5)); }
+        catch (OperationCanceledException) { failed = true; }
+        check(failed && lifetimeToken.IsCancellationRequested && draining.Token == lifetimeToken,
+            "Health: disposal cancels an active read and retains an observable lifetime token");
+
     }
 }

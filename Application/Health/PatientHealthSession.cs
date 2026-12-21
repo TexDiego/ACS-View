@@ -3,7 +3,7 @@ namespace ACS_View.Application.Health;
 public enum HealthLoadState { NotLoaded, Loading, Loaded, Error }
 
 /// <summary>One popup, one patient and one login. SQLite work is bounded to one module at a time.</summary>
-public sealed class PatientHealthSession(int patientId, int ownerId, Func<bool> isCurrent, string patientName = "") : IDisposable
+public sealed class PatientHealthSession : IDisposable
 {
     private sealed class Entry
     {
@@ -17,8 +17,17 @@ public sealed class PatientHealthSession(int patientId, int ownerId, Func<bool> 
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
     private readonly object sync = new();
-    private bool disposed;
-    public PatientHealthContext Context { get; private set; } = new(patientId, ownerId, patientName);
+    private volatile bool disposed;
+    private readonly Func<bool> isCurrent;
+
+    public PatientHealthSession(int patientId, int ownerId, Func<bool> isCurrent, string patientName = "")
+    {
+        this.isCurrent = isCurrent;
+        Context = new(patientId, ownerId, patientName);
+        Token = lifetime.Token;
+    }
+
+    public PatientHealthContext Context { get; private set; }
     public int PatientId => Context.PatientId;
     public int OwnerId => Context.OwnerId;
     public void UpdateContext(PatientHealthContext context)
@@ -27,12 +36,12 @@ public sealed class PatientHealthSession(int patientId, int ownerId, Func<bool> 
         if(context.PatientId != PatientId || context.OwnerId != OwnerId) throw new InvalidOperationException("O contexto pertence a outra sessão.");
         Context = context;
     }
-    public CancellationToken Token => lifetime.Token;
+    public CancellationToken Token { get; }
     public void EnsureActive()
     {
         if(disposed) throw new OperationCanceledException("Sessão encerrada.");
-        lifetime.Token.ThrowIfCancellationRequested();
-        if (!isCurrent()) throw new OperationCanceledException("Sessão alterada.", lifetime.Token);
+        Token.ThrowIfCancellationRequested();
+        if (!isCurrent()) throw new OperationCanceledException("Sessão alterada.", Token);
     }
     public HealthLoadState State(string key) { lock(sync) return entries.TryGetValue(key, out var e) ? e.State : HealthLoadState.NotLoaded; }
     public Task<T> GetAsync<T>(string key, Func<CancellationToken, Task<T>> load)
@@ -44,7 +53,7 @@ public sealed class PatientHealthSession(int patientId, int ownerId, Func<bool> 
             if(e.Pending is null)
             {
                 e.State = HealthLoadState.Loading;
-                e.Cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                e.Cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
                 e.Pending = LoadAsync(e, load, e.Generation, e.Cancellation.Token);
                 operations.Add(e.Pending);
                 _ = ObserveCompletionAsync(e.Pending);
@@ -69,7 +78,7 @@ public sealed class PatientHealthSession(int patientId, int ownerId, Func<bool> 
             finally { gate.Release(); }
             lock(sync)
             {
-                if(entry.Generation != generation) throw new OperationCanceledException("Dados invalidados.");
+                if (disposed || entry.Generation != generation) throw new OperationCanceledException("Dados invalidados.");
                 entry.State = HealthLoadState.Loaded;
             }
             return result!;
@@ -82,31 +91,68 @@ public sealed class PatientHealthSession(int patientId, int ownerId, Func<bool> 
     }
     public void Invalidate(string key)
     {
-        lock(sync)
+        CancellationTokenSource? cancellation;
+        Task<object>? pending;
+        lock (sync)
         {
-            if(entries.TryGetValue(key, out var entry))
+            if (!entries.TryGetValue(key, out var entry)) return;
+            entry.Generation++;
+            cancellation = entry.Cancellation;
+            pending = entry.Pending;
+            entry.Cancellation = null;
+            entry.Pending = null;
+            entry.State = HealthLoadState.NotLoaded;
+        }
+
+        if (cancellation is not null)
+            _ = CancelAndReleaseEntryAsync(cancellation, pending);
+    }
+
+    private static async Task CancelAndReleaseEntryAsync(CancellationTokenSource cancellation, Task<object>? pending)
+    {
+        using (cancellation)
+        {
+            try { await cancellation.CancelAsync().ConfigureAwait(false); }
+            catch (AggregateException) { /* cancellation is signaled even when a callback throws */ }
+
+            if (pending is not null)
             {
-                entry.Generation++; entry.Cancellation?.Cancel(); entry.Cancellation?.Dispose(); entry.Cancellation = null;
-                entry.Pending = null; entry.State = HealthLoadState.NotLoaded;
+                try { await pending.ConfigureAwait(false); }
+                catch { /* failures reach the original caller */ }
             }
         }
     }
+
     public void Dispose()
     {
         Task<object>[] pending;
-        lock(sync)
+        CancellationTokenSource[] sources;
+        lock (sync)
         {
-            if(disposed) return;
-            disposed = true; lifetime.Cancel();
+            if (disposed) return;
+            disposed = true;
             pending = operations.ToArray();
-            foreach(var entry in entries.Values) entry.Cancellation?.Dispose();
+            sources = entries.Values.Select(entry => entry.Cancellation).OfType<CancellationTokenSource>().ToArray();
             entries.Clear();
         }
-        _ = ReleaseAsync(pending);
+
+        _ = ReleaseAsync(pending, sources);
     }
-    private async Task ReleaseAsync(Task<object>[] pending)
+
+    private async Task ReleaseAsync(Task<object>[] pending, CancellationTokenSource[] sources)
     {
-        try { await Task.WhenAll(pending).ConfigureAwait(false); } catch { /* failures were delivered to module callers */ }
-        gate.Dispose(); lifetime.Dispose();
+        try
+        {
+            try { await lifetime.CancelAsync().ConfigureAwait(false); }
+            catch (AggregateException) { /* allow pending operations to drain */ }
+            try { await Task.WhenAll(pending).ConfigureAwait(false); }
+            catch { /* failures reach the original callers */ }
+        }
+        finally
+        {
+            foreach (var source in sources) source.Dispose();
+            gate.Dispose();
+            lifetime.Dispose();
+        }
     }
 }

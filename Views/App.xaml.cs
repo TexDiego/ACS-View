@@ -28,6 +28,7 @@ namespace ACS_View.Views
         {
             var shell = CreateShell(isAuthenticated: false);
             var window = new Window(shell);
+            ACS_View.Infrastructure.Services.MemoryDiagnostics.Capture("shell/startup");
 #if WINDOWS
             // Keep desktop forms and popup action bars usable at the smallest size.
             window.MinimumWidth = 960;
@@ -103,6 +104,8 @@ namespace ACS_View.Views
                 }
 
                 window.Page = shell;
+                ACS_View.Infrastructure.Services.MemoryDiagnostics.Capture(
+                    route == "//login" ? "shell/logout" : "shell/login");
                 if (route == "//login")
                 {
                     return;

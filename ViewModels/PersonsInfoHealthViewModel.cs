@@ -121,9 +121,15 @@ public partial class PersonsInfoViewModel : IDisposable
                 if(selected is not null) SelectedHealthModule = HealthModules.FirstOrDefault(m => m.Key == selected) ?? HealthModules[0];
                 HealthStatus = "";
             });
-            if(HealthSession != session || versionOfContext != contextVersion) return;
-            await Task.WhenAll(HealthModuleRegistry.Definitions.Where(d => d.IsAvailable(clinical, session.Context))
-                .Select(definition => PreloadModuleAsync(definition, session)));
+            foreach (var definition in HealthModuleRegistry.Definitions)
+            {
+                if (HealthSession != session || versionOfContext != contextVersion) return;
+#if ANDROID
+                if (!Platforms.Android.MainApplication.CanPreloadHealthModules) return;
+#endif
+                if (definition.IsAvailable(clinical, session.Context))
+                    await PreloadModuleAsync(definition, session);
+            }
         }
         catch(OperationCanceledException) { }
         catch(Exception ex)
@@ -133,7 +139,8 @@ public partial class PersonsInfoViewModel : IDisposable
         }
         finally
         {
-            HasStatus = !string.IsNullOrEmpty(HealthStatus);
+            if (HealthSession == session && versionOfContext == contextVersion)
+                HasStatus = !string.IsNullOrEmpty(HealthStatus);
         }
     }
 

@@ -10,14 +10,22 @@ namespace ACS_View.ViewModels;
 
 public partial class VisitSuggestionsViewModel : BaseViewModel
 {
+    private const int PageSize = 40;
     private readonly IVisitsService visitsService;
+    private List<VisitSuggestionDto> rankedCards = [];
+    private CancellationTokenSource? loading;
+    private DateTime loadedDay;
+    private int loadedVersion = -1;
+    private int loadedSession = -1;
 
     [ObservableProperty] private ObservableCollection<VisitSuggestionDto> suggestions = [];
     [ObservableProperty] private string footerText = string.Empty;
     [ObservableProperty] private bool showEmptyView = false;
 
-    public ICommand GoToHouseCommand => new Command<int>(async id => await GoToHouseAsync(id));
-    public ICommand Refresh => new Command(async () => await LoadAsync(true));
+    private ICommand? goToHouseCommand;
+    public ICommand GoToHouseCommand => goToHouseCommand ??= new Command<int>(async id => await GoToHouseAsync(id));
+    private ICommand? refresh;
+    public ICommand Refresh => refresh ??= new Command(async () => await LoadAsync(true));
 
     public VisitSuggestionsViewModel(IVisitsService visitsService)
     {
@@ -26,29 +34,62 @@ public partial class VisitSuggestionsViewModel : BaseViewModel
 
     internal async Task LoadAsync(bool force = false)
     {
+        var day = DateTime.Today;
+        var version = DataChangeTracker.MetricsVersion;
+        var session = DataChangeTracker.SessionVersion;
+        if (loading is not null || (!force && loadedDay == day && loadedVersion == version && loadedSession == session))
+            return;
 
+        using var request = new CancellationTokenSource();
+        loading = request;
         IsLoading = true;
         ShowEmptyView = false;
         try
         {
-            await ExecuteWithLoadingAsync(async () =>
-            {
-                await visitsService.PurgeExpiredVisitsAsync(DateTime.Today);
-                var suggestions = await visitsService.GetVisitSuggestionsAsync(DateTime.Today);
-                Suggestions = new ObservableCollection<VisitSuggestionDto>(suggestions);
-                FooterText = suggestions.Count == 1 ? "1 sugestão pendente" : $"{suggestions.Count} sugestões pendentes";
-            });
+            await visitsService.PurgeExpiredVisitsAsync(day);
+            request.Token.ThrowIfCancellationRequested();
+            var cards = await visitsService.GetVisitSuggestionCardsAsync(day, request.Token);
+            if (request.IsCancellationRequested || session != DataChangeTracker.SessionVersion) return;
+
+            rankedCards = cards;
+            Suggestions = new ObservableCollection<VisitSuggestionDto>(cards.Take(PageSize));
+            FooterText = cards.Count == 1 ? "1 sugestão pendente" : $"{cards.Count} sugestões pendentes";
+            loadedDay = day;
+            loadedVersion = version;
+            loadedSession = session;
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            Debug.WriteLine($"Erro ao carregar sugestões de visita: {ex.Message}");
-            await DisplayAlertAsync("Erro", "Não foi possível carregar as sugestões de visita.");
+            Debug.WriteLine($"Erro ao carregar sugestões de visita: {ex.GetType().Name}");
+            if (!request.IsCancellationRequested && session == DataChangeTracker.SessionVersion)
+                await DisplayAlertAsync("Erro", "Não foi possível carregar as sugestões de visita.");
         }
         finally
         {
-            IsLoading = false;
-            ShowEmptyView = Suggestions.Count == 0;
+            if (ReferenceEquals(loading, request))
+            {
+                loading = null;
+                IsLoading = false;
+                ShowEmptyView = Suggestions.Count == 0;
+            }
         }
+    }
+
+    internal void CancelLoading()
+    {
+        var request = loading;
+        loading = null;
+        request?.Cancel();
+        IsLoading = false;
+    }
+
+    internal void LoadMore()
+    {
+        if (loading is not null || loadedSession != DataChangeTracker.SessionVersion) return;
+        var end = Math.Min(Suggestions.Count + PageSize, rankedCards.Count);
+        for (var index = Suggestions.Count; index < end; index++)
+            Suggestions.Add(rankedCards[index]);
     }
 
     private async Task GoToHouseAsync(int id)

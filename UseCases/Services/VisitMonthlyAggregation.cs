@@ -1,5 +1,6 @@
 using ACS_View.Application.DTOs;
 using ACS_View.Domain.Enums;
+using ACS_View.Domain.ValueObjects;
 using SQLite;
 namespace ACS_View.UseCases.Services;
 
@@ -49,6 +50,34 @@ internal static class VisitMonthlyAggregation
             UnclassifiedVisits = c.ExecuteScalar<int>("SELECT COUNT(*) FROM Visits v WHERE v.UserId=? AND v.PatientId>0 AND NOT (COALESCE(v.Source,'')='Imported' AND COALESCE(v.TerritoryAtVisit,0)<>0) AND v.VisitDate>=? AND v.VisitDate<? AND (? IS NULL OR ((v.Source='Imported' OR COALESCE(v.ImportHistoryId,0)>0) AND v.CreatedAt>?)) AND v.Status=? AND NOT EXISTS(SELECT 1 FROM VisitCareLine vc WHERE vc.VisitId=v.Id AND vc.UserId=v.UserId)", completedRange)
         };
     }
+    internal static ExternalVisitTotalsDto? ReadExternal(SQLiteConnection connection, int userId, DateTime month, DateTime today)
+    {
+        var cutoff = VisitHistoryPeriod.Start(today);
+        var start = month > cutoff ? month : cutoff;
+        var nextMonth = month.AddMonths(1);
+        var tomorrow = today.AddDays(1);
+        var end = nextMonth < tomorrow ? nextMonth : tomorrow;
+        if (start >= end) return null;
+
+        var counts = connection.Query<CountRow>("""
+            SELECT Category, SUM(Value) AS Value FROM (
+                SELECT CASE Outcome WHEN ? THEN 'Completed' WHEN ? THEN 'Absent' WHEN ? THEN 'Refused' END AS Category,
+                       COUNT(*) AS Value
+                FROM ExternalVisit
+                WHERE UserId=? AND VisitDate>=? AND VisitDate<?
+                GROUP BY Outcome
+                UNION ALL
+                SELECT Status AS Category, COUNT(*) AS Value
+                FROM Visits
+                WHERE UserId=? AND PatientId=0 AND ExternalIdentityKey IS NOT NULL AND VisitDate>=? AND VisitDate<?
+                GROUP BY Status
+            ) WHERE Category IN ('Completed','Absent','Refused')
+            GROUP BY Category
+            """, VisitStatus.Completed, VisitStatus.Absent, VisitStatus.Refused, userId, start, end, userId, start, end)
+            .ToDictionary(row => row.Category, row => row.Value);
+        return new(counts.GetValueOrDefault("Completed"), counts.GetValueOrDefault("Absent"), counts.GetValueOrDefault("Refused"));
+    }
+
     internal static Dictionary<string, int> Values(VisitMonthlyOverviewDto v)
     {
         var result = new Dictionary<string, int> { ["total"] = v.TotalVisits, ["Completed"] = v.CompletedVisits, ["Absent"] = v.AbsentVisits, ["Refused"] = v.RefusedVisits, ["other"] = v.OtherVisits, ["unclassified"] = v.UnclassifiedVisits };

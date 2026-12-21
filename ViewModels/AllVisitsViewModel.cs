@@ -17,10 +17,14 @@ public partial class AllVisitsViewModel : BaseViewModel
     [ObservableProperty] private ObservableCollection<VisitSuggestionDto> suggestionsPreview = [];
     [ObservableProperty] private bool hasSuggestions;
 
-    public ICommand OpenRecordsCommand => new Command(async () => await NavigateToAsync("visitrecords"));
-    public ICommand OpenSuggestionsCommand => new Command(async () => await NavigateToAsync("visitsuggestions"));
-    public ICommand GoToHouseCommand => new Command<int>(async id => await GoToHouse(id));
-    public ICommand Refresh => new Command(async () => await LoadVisitsAsync(force: true));
+    private ICommand? openRecordsCommand;
+    public ICommand OpenRecordsCommand => openRecordsCommand ??= new Command(async () => await NavigateToAsync("visitrecords"));
+    private ICommand? openSuggestionsCommand;
+    public ICommand OpenSuggestionsCommand => openSuggestionsCommand ??= new Command(async () => await NavigateToAsync("visitsuggestions"));
+    private ICommand? goToHouseCommand;
+    public ICommand GoToHouseCommand => goToHouseCommand ??= new Command<int>(async id => await GoToHouse(id));
+    private ICommand? refresh;
+    public ICommand Refresh => refresh ??= new Command(async () => await LoadVisitsAsync(force: true));
 
     [RelayCommand]
     private Task ImportVisitsAsync() => NavigateToAsync("visitimport");
@@ -33,51 +37,46 @@ public partial class AllVisitsViewModel : BaseViewModel
         this.visitsService = visitsService;
     }
 
-#if WINDOWS
     private DateTime loadedDay;
     private int loadedVersion = -1;
     private int loadedSession = -1;
     private bool refreshing;
-#endif
     internal async Task LoadVisitsAsync(bool force = false)
     {
-#if WINDOWS
+        var day = DateTime.Today;
         var version = DataChangeTracker.MetricsVersion;
         var session = DataChangeTracker.SessionVersion;
-        if (refreshing || (!force && loadedDay == DateTime.Today && loadedVersion == version && loadedSession == session)) return;
+        if (refreshing || (!force && loadedDay == day && loadedVersion == version && loadedSession == session)) return;
         refreshing = true;
-#endif
         IsLoading = true;
 
         try
         {
             await ExecuteWithLoadingAsync(async () =>
             {
-                await visitsService.PurgeExpiredVisitsAsync(DateTime.Today);
-                var overview = await visitsService.GetMonthlyOverviewAsync(DateTime.Today);
+                await visitsService.PurgeExpiredVisitsAsync(day);
+                var overview = await visitsService.GetMonthlyOverviewAsync(day);
+                if (session != DataChangeTracker.SessionVersion) return;
+                var suggestions = await visitsService.GetVisitSuggestionsPreviewAsync(day);
+                if (session != DataChangeTracker.SessionVersion) return;
                 Metrics = new ObservableCollection<VisitOverviewMetricCard>(BuildMetrics(overview));
-
-                var suggestions = await visitsService.GetVisitSuggestionsAsync(DateTime.Today);
-                SuggestionsPreview = new ObservableCollection<VisitSuggestionDto>(suggestions.Take(5));
+                SuggestionsPreview = new ObservableCollection<VisitSuggestionDto>(suggestions);
                 HasSuggestions = SuggestionsPreview.Count > 0;
-#if WINDOWS
-                loadedDay = DateTime.Today;
+                loadedDay = day;
                 loadedVersion = version;
                 loadedSession = session;
-#endif
 
             });
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             Debug.WriteLine($"Erro ao carregar visitas: {ex.Message}");
-            await DisplayAlertAsync("Erro", "Não foi possível carregar as visitas.");
+            if (session == DataChangeTracker.SessionVersion) await DisplayAlertAsync("Erro", "Não foi possível carregar as visitas.");
         }
         finally
         {
-#if WINDOWS
             refreshing = false;
-#endif
             IsLoading = false;
         }
     }

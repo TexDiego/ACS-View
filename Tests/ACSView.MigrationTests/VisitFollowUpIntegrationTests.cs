@@ -130,6 +130,39 @@ internal static class VisitFollowUpIntegrationTests
                 "On the next eligible date the patient returns to normal risk ordering");
             await new DatabaseService(c).InitializeAsync();
             check((await service.GetVisitRecordGroupsAsync(today,null)).SelectMany(g=>g.Visits).Count()==4,"Reinitialization preserves monthly history");
+            context.SetCurrentUser(1);
+            await c.RunInTransactionAsync(connection =>
+            {
+                for (var index = 0; index < 140; index++)
+                    connection.Insert(new Patient
+                    {
+                        UserId = 1, Name = "Synthetic equal priority", BirthDate = new DateTime(1950, 1, 1),
+                        IsActive = true, TerritoryStatus = PatientTerritoryStatus.InArea, HouseId = -1 - index % 3
+                    });
+            });
+            var full = await service.GetVisitSuggestionsAsync(today);
+            var priorOrder = await c.QueryScalarsAsync<int>("""
+                SELECT Id FROM Patient INDEXED BY IX_Patient_User_HouseFamily
+                WHERE UserId=? AND Name=? ORDER BY HouseId,FamilyId,Id
+                """, 1, "Synthetic equal priority");
+            check(priorOrder.SequenceEqual(full.Where(s => s.PatientName == "Synthetic equal priority").Select(s => s.PatientId)),
+                "Exact ties retain the former residence, family and row order");
+            var preview = await service.GetVisitSuggestionsPreviewAsync(today);
+            var cards = await service.GetVisitSuggestionCardsAsync(today, CancellationToken.None);
+            check(full.Count > 128 && preview.Count == 5 &&
+                full.Take(5).Select(s => s.PatientId).SequenceEqual(preview.Select(s => s.PatientId)),
+                "Bounded preview matches global ordering across batches and ties");
+            check(cards.Select(s => (s.PatientId, s.FollowUpText, s.Points))
+                .SequenceEqual(full.Select(s => (s.PatientId, s.FollowUpText, s.Points))) &&
+                cards.All(s => s.Summary is null), "Progressive cards preserve global order and display data without summary graphs");
+            using var canceled = new CancellationTokenSource();
+            canceled.Cancel();
+            try
+            {
+                await service.GetVisitSuggestionCardsAsync(today, canceled.Token);
+                check(false, "Canceled suggestions must stop before fetching cards");
+            }
+            catch (OperationCanceledException) { check(true, "Canceled suggestions stop before fetching cards"); }
         }
         finally { await c.CloseAsync(); }
     }

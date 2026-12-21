@@ -25,10 +25,11 @@ public static class BackupEncryptionService
         byte[]? key = null;
         try
         {
+            // Reserve the digest at the beginning of the v1 payload before writing JSON.
+            payload.SetLength(32);
+            payload.Position = 32;
             await JsonSerializer.SerializeAsync(payload, document, cancellationToken: ct);
-            var jsonLength = checked((int)payload.Length);
-            payload.SetLength(jsonLength + 32);
-            Buffer.BlockCopy(payload.GetBuffer(), 0, payload.GetBuffer(), 32, jsonLength);
+            var jsonLength = checked((int)payload.Length - 32);
             SHA256.HashData(payload.GetBuffer().AsSpan(32, jsonLength), payload.GetBuffer().AsSpan(0, 32));
             var header = new byte[52];
             Magic.CopyTo(header, 0);
@@ -112,7 +113,7 @@ public static class BackupEncryptionService
     {
         private void Check(int count)
         {
-            if (Position + count > MaxBytes - 32) throw new InvalidDataException("O backup excede o limite de 64 MiB desta versão.");
+            if (Position + count > MaxBytes) throw new InvalidDataException("O backup excede o limite de 64 MiB desta versão.");
         }
         public override void Write(byte[] buffer, int offset, int count) { Check(count); base.Write(buffer, offset, count); }
         public override void Write(ReadOnlySpan<byte> buffer) { Check(buffer.Length); base.Write(buffer); }

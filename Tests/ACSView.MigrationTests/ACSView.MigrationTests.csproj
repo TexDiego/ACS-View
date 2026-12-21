@@ -39,6 +39,7 @@
     <Compile Include="../../UseCases/Services/UserDataCleanupService.cs" />
     <Compile Include="../../UseCases/Services/VisitsService.cs" />
     <Compile Include="../../UseCases/Services/VisitImportService.cs" />
+    <Compile Include="../../UseCases/Services/ExternalVisitService.cs" />
     <Compile Include="../../UseCases/Services/VaccineService.cs" />
     <Compile Include="../../Application/Interfaces/IVaccineService.cs" />
     <Compile Include="../../UseCases/Services/PregnancyService.cs" />
@@ -76,6 +77,9 @@
     <Compile Include="../../UseCases/Services/BolsaFamiliaImportService.cs" />
     <Compile Include="../../Application/Interfaces/IBolsaFamiliaImportService.cs" />
     <Compile Include="../../UseCases/Services/ImportColumnMapper.cs" />
+    <Compile Include="../../UseCases/Services/ImportFileClassifier.cs" />
+    <Compile Include="../../UseCases/Services/PatientPhoneImportService.cs" />
+    <Compile Include="../../Application/Interfaces/IPatientPhoneImportService.cs" />
     <Compile Include="../../Infrastructure/Data/SQLite/SQLiteConditionsRepository.cs" />
     <Compile Include="../../Infrastructure/Data/SQLite/SQLitePatientBolsaFamiliaRepository.cs" />
   </ItemGroup>

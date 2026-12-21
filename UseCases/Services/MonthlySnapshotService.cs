@@ -3,6 +3,7 @@ using ACS_View.Application.Interfaces;
 using ACS_View.Domain.Entities;
 using ACS_View.Domain.Enums;
 using ACS_View.Domain.ValueObjects;
+using ACS_View.Infrastructure.Data.Migrations;
 using SQLite;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
@@ -34,6 +35,7 @@ internal sealed class MonthlySnapshotService(IDatabaseService database, ICurrent
             await Db.RunInTransactionAsync(c =>
             {
                 Verify(owner, session, cancellationToken);
+                ExternalVisitRetention.Purge(c, owner, now);
                 var all = c.Table<MonthlySnapshot>().Where(x => x.UserId == owner).ToList();
                 // A backwards clock must never revise or close a future photograph.
                 if (all.Any(x => new DateTime(x.Year, x.Month, 1) > month)) throw new InvalidOperationException("O relógio está anterior ao histórico. Confira a data do dispositivo.");
@@ -136,18 +138,18 @@ internal sealed class MonthlySnapshotService(IDatabaseService database, ICurrent
     public Task<List<MonthlySnapshotDto>> ReadClosedAsync(CancellationToken cancellationToken = default)
         => ReadAsync(false, cancellationToken);
 
-    public async Task<List<MonthlySnapshotDto>> ReadAvailableAsync(CancellationToken cancellationToken = default)
+    public async Task<List<MonthlySnapshotDto>> ReadAvailableAsync(CancellationToken cancellationToken = default, bool includeExternalVisits = false)
     {
         var owner = user.RequireCurrentUserId();
         var session = DataChangeTracker.SessionVersion;
         await CheckpointAsync(false, cancellationToken);
         Verify(owner, session, cancellationToken);
-        var result = await ReadAsync(true, cancellationToken);
+        var result = await ReadAsync(true, cancellationToken, includeExternalVisits);
         Verify(owner, session, cancellationToken);
         return result;
     }
 
-    private async Task<List<MonthlySnapshotDto>> ReadAsync(bool consultation, CancellationToken cancellationToken)
+    private async Task<List<MonthlySnapshotDto>> ReadAsync(bool consultation, CancellationToken cancellationToken, bool includeExternalVisits = false)
     {
         var owner = user.RequireCurrentUserId();
         var session = DataChangeTracker.SessionVersion;
@@ -172,6 +174,7 @@ internal sealed class MonthlySnapshotService(IDatabaseService database, ICurrent
                 var header = headers.FirstOrDefault(h => h.Year == date.Year && h.Month == date.Month);
                 var displayedVisits = header == null ? [] : visits[header.Id].ToList();
                 var changed = false;
+                var external = includeExternalVisits ? VisitMonthlyAggregation.ReadExternal(c, owner, date, readAt.Date) : null;
                 if (consultation)
                 {
                     Dictionary<string,int> values;
@@ -187,19 +190,23 @@ internal sealed class MonthlySnapshotService(IDatabaseService database, ICurrent
                         foreach(var (key,value) in late) values[key]=values.GetValueOrDefault(key)+value;
                     }
                     else values=VisitMonthlyAggregation.Values(VisitMonthlyAggregation.Read(c,owner,date));
-                    if (header == null && values["total"] == 0) continue;
+                    var hasRegularVisits = header != null || values["total"] > 0;
+                    if (!hasRegularVisits && external == null) continue;
                     if (header == null)
                         header = new MonthlySnapshot { UserId=owner, Year=date.Year, Month=date.Month,
-                            CapturedAt=readAt, HasPopulation=false, HasVisits=true, IsPartial=true,
-                            Status=SnapshotStatus.Closed, Origin="visit-history" };
-                    displayedVisits = values.Select(v => new MonthlyVisitSnapshot {
-                        UserId=owner, SnapshotId=header.Id, CategoryKey=v.Key, Value=v.Value }).ToList();
-                    // This header is a detached read model. The archived rows are never updated.
-                    header.HasVisits = true;
+                            CapturedAt=readAt, HasPopulation=false, IsPartial=true,
+                            Status=date == currentMonth ? SnapshotStatus.Provisional : SnapshotStatus.Closed, Origin="visit-history" };
+                    if (hasRegularVisits)
+                    {
+                        displayedVisits = values.Select(v => new MonthlyVisitSnapshot {
+                            UserId=owner, SnapshotId=header.Id, CategoryKey=v.Key, Value=v.Value }).ToList();
+                        // This header is a detached read model. The archived rows are never updated.
+                        header.HasVisits = true;
+                    }
                 }
                 if (header == null) continue;
                 result.Add(new(header, metrics[header.Id].OrderBy(x=>x.DisplayOrder).ToList(), displayedVisits, demos[header.Id].ToList()) {
-                    VisitsFromHistory=consultation,
+                    ExternalVisits=external, VisitsFromHistory=consultation && header.HasVisits,
                     VisitsUpdatedAfterClosing=changed, VisitsReadAt=consultation?readAt:null });
             }
         });

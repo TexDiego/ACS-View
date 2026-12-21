@@ -23,6 +23,7 @@ internal sealed class EncryptedBackupService(IDatabaseService database, IDatabas
             BackupEncryptionService.ValidatePassword(backupPassword);
             if (backupPassword == currentPassword) throw new InvalidOperationException("Escolha uma senha de backup diferente da senha da conta.");
             await database.InitializeAsync();
+            await database.Connection.RunInTransactionAsync(c => ExternalVisitRetention.Purge(c, id, DateTime.Today));
             var snapshot = await snapshots.CreateSnapshotAsync(); // retained internal recovery point
             var document = await Task.Run(() =>
             {

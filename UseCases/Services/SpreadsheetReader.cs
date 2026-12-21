@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
 using System.Globalization;
 using System.Text;
@@ -57,33 +58,44 @@ internal sealed class SpreadsheetReader : ISpreadsheetReader
         return rows;
     }
 
-    internal static (List<List<string>> Rows, bool Uses1904DateSystem) ReadBoundedXlsxRows(Stream input, CancellationToken ct)
+    internal static (List<List<string>> Rows, bool Uses1904DateSystem) ReadBoundedXlsxRows(Stream input, CancellationToken ct, bool allowImplicitCellReferences = false)
     {
-        using var buffer = new MemoryStream();
-        var bytes = new byte[64 * 1024];
-        int size;
-        while ((size = input.Read(bytes, 0, bytes.Length)) > 0)
+        ct.ThrowIfCancellationRequested();
+        const int maxFileBytes = 16 * 1024 * 1024;
+        using var buffer = input.CanSeek && input.Position == 0 ? null : new MemoryStream();
+        var workbook = input;
+        if (buffer is not null)
         {
-            ct.ThrowIfCancellationRequested();
-            if (buffer.Length + size > 16 * 1024 * 1024)
-                throw new InvalidDataException("A planilha excede 16 MB.");
-            buffer.Write(bytes, 0, size);
+            var bytes = new byte[64 * 1024];
+            int size;
+            while ((size = input.Read(bytes, 0, bytes.Length)) > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (buffer.Length + size > maxFileBytes)
+                    throw new InvalidDataException("A planilha excede 16 MB.");
+                buffer.Write(bytes, 0, size);
+            }
+            workbook = buffer;
+            workbook.Position = 0;
         }
-        buffer.Position = 0;
+        if (workbook.Length > maxFileBytes)
+            throw new InvalidDataException("A planilha excede 16 MB.");
+
         bool uses1904DateSystem;
-        using (var archive = new ZipArchive(buffer, ZipArchiveMode.Read, leaveOpen: true))
+        using (var archive = new ZipArchive(workbook, ZipArchiveMode.Read, leaveOpen: true))
         {
             var workbookEntry = archive.GetEntry("xl/workbook.xml");
             if (workbookEntry == null || archive.Entries.Count > 1024 ||
                 archive.Entries.Sum(entry => entry.Length) > 64 * 1024 * 1024)
                 throw new InvalidDataException("Arquivo XLSX inválido ou grande demais.");
             using var workbookStream = workbookEntry.Open();
-            var workbook = XDocument.Load(workbookStream);
-            uses1904DateSystem = workbook.Root?.Element(SpreadsheetNamespace + "workbookPr")?.Attribute("date1904")?.Value is "1" or "true";
+            var metadata = XDocument.Load(workbookStream);
+            uses1904DateSystem = metadata.Root?.Element(SpreadsheetNamespace + "workbookPr")?.Attribute("date1904")?.Value is "1" or "true";
         }
-        buffer.Position = 0;
+        workbook.Position = 0;
+        if (allowImplicitCellReferences) return (ReadOpenXmlRows(workbook, ct, bounded: true), uses1904DateSystem);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-        using var reader = ExcelReaderFactory.CreateOpenXmlReader(buffer);
+        using var reader = ExcelReaderFactory.CreateOpenXmlReader(workbook, new ExcelReaderConfiguration { LeaveOpen = true });
         var rows = new List<List<string>>();
         if (reader.FieldCount > 128 || reader.RowCount > 50_000)
             throw new InvalidDataException("A primeira aba excede 50.000 linhas ou 128 colunas.");
@@ -107,7 +119,20 @@ internal sealed class SpreadsheetReader : ISpreadsheetReader
         return (rows, uses1904DateSystem);
     }
 
-    private static List<List<string>> ReadOpenXmlRows(Stream fileStream)
+    internal static DateTime? ParseDate(string value, bool uses1904DateSystem)
+    {
+        if (DateTime.TryParseExact(value, ["d/M/yyyy", "dd/MM/yyyy HH:mm:ss", "yyyy-MM-dd", "yyyy-MM-ddTHH:mm:ss", "yyyy-MM-ddTHH:mm:ss.FFFFFFF"],
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) return date.Date;
+        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var serial))
+        {
+            if (uses1904DateSystem && serial >= 0) serial += 1462;
+            if (serial is >= 1 and < 2958466 && Math.Floor(serial) != 60)
+                return DateTime.FromOADate(Math.Floor(serial) + (serial < 60 ? 1 : 0));
+        }
+        return null;
+    }
+
+    private static List<List<string>> ReadOpenXmlRows(Stream fileStream, CancellationToken ct = default, bool bounded = false)
     {
         using var archive = new ZipArchive(fileStream, ZipArchiveMode.Read, leaveOpen: true);
         var sharedStrings = ReadSharedStrings(archive);
@@ -115,12 +140,15 @@ internal sealed class SpreadsheetReader : ISpreadsheetReader
             ?? throw new InvalidDataException("Nao foi possivel encontrar a primeira aba da planilha.");
 
         using var worksheetStream = worksheetEntry.Open();
-        var worksheet = XDocument.Load(worksheetStream);
         var rows = new List<List<string>>();
 
-        foreach (var rowElement in worksheet.Descendants(SpreadsheetNamespace + "row"))
+        foreach (var rowElement in ReadElements(worksheetStream, "row"))
         {
-            if (int.TryParse(rowElement.Attribute("r")?.Value, out var physicalRow))
+            ct.ThrowIfCancellationRequested();
+            var hasPhysicalRow = int.TryParse(rowElement.Attribute("r")?.Value, out var physicalRow);
+            if (bounded && (rows.Count >= 50_000 || physicalRow > 50_000))
+                throw new InvalidDataException("A primeira aba excede 50.000 linhas.");
+            if (hasPhysicalRow)
                 while (rows.Count < physicalRow - 1) rows.Add([]);
             var values = new List<string>();
             var nextColumnIndex = 0;
@@ -135,6 +163,8 @@ internal sealed class SpreadsheetReader : ISpreadsheetReader
                     columnIndex = nextColumnIndex;
                 }
 
+                if (bounded && columnIndex >= 128)
+                    throw new InvalidDataException("A primeira aba excede 128 colunas.");
                 while (values.Count <= columnIndex)
                 {
                     values.Add(string.Empty);
@@ -199,11 +229,27 @@ internal sealed class SpreadsheetReader : ISpreadsheetReader
         }
 
         using var stream = sharedStringsEntry.Open();
-        var document = XDocument.Load(stream);
 
-        return document.Descendants(SpreadsheetNamespace + "si")
+        return ReadElements(stream, "si")
             .Select(item => string.Concat(item.Descendants(SpreadsheetNamespace + "t").Select(text => text.Value)))
             .ToList();
+    }
+
+    private static IEnumerable<XElement> ReadElements(Stream stream, string localName)
+    {
+        // Retain one XML element at a time. The caller still owns the row table
+        // required by the existing import reconciliation.
+        using var reader = XmlReader.Create(stream, new XmlReaderSettings { IgnoreWhitespace = true });
+        while (reader.Read())
+        {
+            if (reader.NodeType != XmlNodeType.Element || reader.LocalName != localName ||
+                reader.NamespaceURI != SpreadsheetNamespace.NamespaceName) continue;
+
+            XElement element;
+            using (var subtree = reader.ReadSubtree())
+                element = XElement.Load(subtree);
+            yield return element;
+        }
     }
 
     private static string ReadCellValue(XElement cell, IReadOnlyList<string> sharedStrings)

@@ -25,6 +25,7 @@ internal sealed class UserDataCleanupService(
                     break;
                 case UserDataDeletionScope.Patients:
                     DeletePatients(connection, userId);
+        connection.Execute("DELETE FROM ExternalVisit WHERE UserId = ?", userId);
                     break;
                 case UserDataDeletionScope.Houses:
                     DeleteHouses(connection, userId);

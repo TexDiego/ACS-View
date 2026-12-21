@@ -43,8 +43,17 @@ public partial class PersonsInfo : Popup
     }
     private void OnUnloaded(object? sender, EventArgs e)
     {
-        if(owner is not null) owner.SizeChanged -= OnWindowSizeChanged;
+        if (owner is not null) owner.SizeChanged -= OnWindowSizeChanged;
+        owner = null;
+    }
+
+    internal void Detach()
+    {
+        OnUnloaded(this, EventArgs.Empty);
+        Loaded -= OnLoaded;
+        Unloaded -= OnUnloaded;
         vm.PropertyChanged -= OnModelChanged;
+        BindingContext = null;
     }
     private void OnWindowSizeChanged(object? sender, EventArgs e) => Resize();
     private void OnModelChanged(object? sender, PropertyChangedEventArgs e)

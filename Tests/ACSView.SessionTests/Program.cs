@@ -58,7 +58,8 @@ foreach (var (name, run) in tests)
     run();
     Console.WriteLine($"PASS: {name}");
 }
-Console.WriteLine($"{tests.Length} session lifecycle checks passed.");
+await PopupScopeTests.RunAsync();
+Console.WriteLine($"{tests.Length} session lifecycle checks passed, plus the popup scope checks.");
 
 static void Assert(bool condition)
 {

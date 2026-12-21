@@ -38,5 +38,6 @@
     <Compile Include="../../Domain/ValueObjects/VaccineDoseDefinition.cs" />
     <Compile Include="../../Domain/ValueObjects/VaccineDoseKeys.cs" />
     <Compile Include="../../Domain/ValueObjects/TerritorialRules.cs" />
+    <Compile Include="../../Domain/ValueObjects/VisitHistoryPeriod.cs" />
   </ItemGroup>
 </Project>

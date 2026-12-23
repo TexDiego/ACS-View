@@ -423,6 +423,34 @@ Check(partialSpreadsheet.MergedCount == 1 && partialSpreadsheet.IdentifiedPatien
     partialSpreadsheet.Errors.Any(error => error.Contains("Cadastro #602") && error.Contains("Falha sintética no vínculo")) &&
     history.Last().Status == "Concluída com pendências",
     "Falha ao vincular cadastro fora da planilha é registrada e o cadastro seguinte é processado");
+var absentInHistory = JsonSerializer.Deserialize<PatientImportResultDto>(history.Last().ReportJson);
+Check(absentInHistory?.PatientsAbsentFromSpreadsheet is { } absent &&
+    absent.Select(patient => patient.PatientId).ToHashSet().SetEquals([601, 602, 603]) &&
+    absent.Any(patient => patient.PatientId == 601 && patient.Name == "Maria Oliveira"),
+    "Histórico da planilha preserva nome e identificador dos cadastros ausentes, inclusive os usados nos vínculos");
+storedPatients.Add(new() { Id = 604, Name = "Ana Teste", SusNumber = "940" });
+storedPatients.Add(new() { Id = 605, Name = "Antônio Teste", SusNumber = "941" });
+foreach (var headers in new[]
+{
+    new[] { "cadastro nome", "cadastro cns", "diabetes" },
+    new[] { "cidadão nome", "cidadão cns", "logradouro" }
+})
+{
+    string[][] rows =
+    [
+        headers, ["João Oliveira", "910"], ["Maria Oliveira"], ["Cadastro anterior"],
+        ["Cadastro seguinte"], ["Total de registros"]
+    ];
+    using var classifiedFile = Workbook(rows);
+    Check(ImportFileClassifier.Detect(classifiedFile) == true,
+        "Planilha com nomes de pacientes e dados de saúde ou endereço segue para a comparação cadastral");
+    await ImportNormalized(rows);
+    var savedReport = JsonSerializer.Deserialize<PatientImportResultDto>(history.Last().ReportJson);
+    Check(savedReport?.PatientsAbsentFromSpreadsheet is { } missing &&
+        missing.Select(patient => patient.PatientId).ToHashSet().SetEquals([604, 605]) &&
+        savedReport.SpreadsheetComparisonNote?.Contains("ressalvas") == true,
+        "Histórico aponta somente os cadastros retirados com A apesar de linhas sem CNS e rodapé");
+}
 Console.WriteLine("Normalized patient comparison checks passed.");
 
 // Reconciliation consumes identity evidence, never family-link audit events.
@@ -460,7 +488,9 @@ var conflictingIdentity = await Import([["nome", "cns", "nome da mae", "data nas
 Check(conflictingIdentity.AmbiguousPatientIds.SetEquals([child.Id, 90, 91]) && conflictingIdentity.IdentifiedPatientIds.Count == 0,
     "Conflito entre CNS e identidade composta não confirma nenhum candidato");
 var insufficientReport = await Import([["nome"], ["Sem identidade"]]);
-Check(insufficientReport.InsufficientIdentityRowCount == 1, "Linha sem CNS nem identidade composta invalida confirmação de ausências");
+Check(insufficientReport.InsufficientIdentityRowCount == 1 &&
+    insufficientReport.PatientsAbsentFromSpreadsheet is null && !string.IsNullOrWhiteSpace(insufficientReport.SpreadsheetComparisonNote),
+    "Linha sem identidade torna a comparação de ausências inconclusiva");
 var emptyReport = await Import([["nome", "cns"]]);
 Check(emptyReport.DataRowCount == 0, "Cabeçalho sem pacientes não fornece evidência completa");
 await PatientReconciliationTests.RunAsync();

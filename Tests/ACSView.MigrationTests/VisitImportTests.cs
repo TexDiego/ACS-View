@@ -237,6 +237,23 @@ internal static class VisitImportTests
             {
                 check((await visits.GetAllVisitsAsync()).Count == 1, "Visit import: stale preview cannot write to another profile");
             }
+            var otherExternalVisit = new ExternalVisit { UserId = 2, VisitDate = today };
+            await connection.InsertAsync(otherExternalVisit);
+            context.SetCurrentUser(1);
+            var visitsVersion = DataChangeTracker.VisitsVersion;
+            await new UserDataCleanupService(db, context, new NoReminders()).DeleteAsync(UserDataDeletionScope.Visits);
+            check(await connection.Table<Visits>().CountAsync(v => v.UserId == 1) == 0 &&
+                await connection.Table<ExternalVisit>().CountAsync(v => v.UserId == 1) == 0 &&
+                await connection.Table<VisitCareLine>().CountAsync(v => v.UserId == 1) == 0 &&
+                await connection.Table<VisitBatch>().CountAsync(v => v.UserId == 1) == 0 &&
+                DataChangeTracker.VisitsVersion > visitsVersion,
+                "Visit cleanup: removes all active profile visits and their details and refreshes visit data");
+            check(await connection.Table<Visits>().CountAsync(v => v.UserId == 2) == 1 &&
+                await connection.FindAsync<ExternalVisit>(otherExternalVisit.Id) != null &&
+                await connection.FindAsync<Patient>(person.Id) != null &&
+                await connection.Table<MonthlySnapshot>().CountAsync(s => s.UserId == 1 && s.Status == SnapshotStatus.Closed) == 1,
+                "Visit cleanup: preserves patients, closed monthly snapshots and other profiles' visits");
+
             check(VisitHistoryPeriod.Start(new DateTime(2024, 2, 29)) == new DateTime(2023, 2, 28),
                 "Visit import: leap-year cutoff uses a civil year");
         }

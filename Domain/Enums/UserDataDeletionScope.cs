@@ -5,5 +5,6 @@ public enum UserDataDeletionScope
     All,
     Patients,
     Houses,
-    Notes
+    Notes,
+    Visits
 }

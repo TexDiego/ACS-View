@@ -9,6 +9,7 @@ public partial class DataCleanupViewModel(IUserDataCleanupService cleanupService
     public ICommand DeleteAllCommand => new Command(async () => await DeleteAsync(UserDataDeletionScope.All));
     public ICommand DeletePatientsCommand => new Command(async () => await DeleteAsync(UserDataDeletionScope.Patients));
     public ICommand DeleteHousesCommand => new Command(async () => await DeleteAsync(UserDataDeletionScope.Houses));
+    public ICommand DeleteVisitsCommand => new Command(async () => await DeleteAsync(UserDataDeletionScope.Visits));
     public ICommand DeleteNotesCommand => new Command(async () => await DeleteAsync(UserDataDeletionScope.Notes));
     public ICommand GoBackCommand => new Command(async () => await NavigateBackAsync());
 
@@ -56,6 +57,10 @@ public partial class DataCleanupViewModel(IUserDataCleanupService cleanupService
                 "Apagar residencias",
                 "Esta acao apaga todas as residencias deste login, remove familias e visitas, e deixa os pacientes sem residencia e sem familia. Deseja continuar?",
                 "As residencias deste login foram apagadas."),
+            UserDataDeletionScope.Visits => new DeletionConfig(
+                "Apagar todas as visitas",
+                "Deseja apagar permanentemente todas as visitas deste login, incluindo as visitas externas e importadas?",
+                "Todas as visitas deste login foram apagadas."),
             UserDataDeletionScope.Notes => new DeletionConfig(
                 "Apagar notas",
                 "Esta acao apaga todas as notas deste login. Pacientes e residencias serao mantidos. Deseja continuar?",

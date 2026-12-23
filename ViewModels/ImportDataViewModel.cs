@@ -9,7 +9,6 @@ namespace ACS_View.ViewModels;
 public partial class ImportDataViewModel(
     IPatientImportService patientImportService,
     IHouseImportService houseImportService,
-    IImportHistoryService historyService,
     IBolsaFamiliaImportService bolsaFamiliaImportService,
     IPatientPhoneImportService phoneImportService) : BaseViewModel
 {
@@ -21,7 +20,7 @@ public partial class ImportDataViewModel(
     [ObservableProperty] private bool canCancelImport;
     [ObservableProperty] private double importProgress;
     [ObservableProperty] private string importProgressText = string.Empty;
-    public ICommand OpenImportHistoryCommand => new Command(async () => await Shell.Current.Navigation.PushAsync(new ACS_View.Views.ImportHistoryPage(historyService)));
+    public ICommand OpenImportHistoryCommand => new Command(async () => await Shell.Current.GoToAsync("importhistory"));
 
     public ICommand ImportPatientsCommand => new Command(async () => await ImportPatientsAsync());
     public ICommand ImportBolsaFamiliaCommand => new Command(async () => await ImportBolsaFamiliaAsync());

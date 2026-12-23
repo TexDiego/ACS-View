@@ -220,6 +220,7 @@ public partial class AppShell : Shell
         Routing.RegisterRoute("externalvisit", new ServiceProviderRouteFactory<ExternalVisitPage>(_serviceProvider));
         Routing.RegisterRoute("visitsuggestions", new ServiceProviderRouteFactory<VisitSuggestionsPage>(_serviceProvider));
         Routing.RegisterRoute("importdata", new ServiceProviderRouteFactory<ImportDataPage>(_serviceProvider));
+        Routing.RegisterRoute("importhistory", new ServiceProviderRouteFactory<ImportHistoryPage>(_serviceProvider));
         Routing.RegisterRoute("datacleanup", new ServiceProviderRouteFactory<DataCleanupPage>(_serviceProvider));
         Routing.RegisterRoute("cids", new ServiceProviderRouteFactory<CIDView>(_serviceProvider));
         Routing.RegisterRoute("vetorialcontroloptions", new ServiceProviderRouteFactory<VetorialControlOptions>(_serviceProvider));

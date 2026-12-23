@@ -18,7 +18,8 @@ namespace ACS_View.UseCases.Services
         ISpreadsheetReader spreadsheetReader,
         PatientFamilyLinkResolver familyLinkResolver,
         IImportHistoryService historyService,
-        IPregnancyService pregnancyService) : IPatientImportService
+        IPregnancyService pregnancyService,
+        ICurrentUserContext? currentUser = null) : IPatientImportService
     {
         public async Task<PatientImportResultDto> ImportAsync(
             Stream fileStream,
@@ -26,7 +27,11 @@ namespace ACS_View.UseCases.Services
             IProgress<ImportProgressDto>? progress = null,
             CancellationToken cancellationToken = default)
         {
-            var result = new PatientImportResultDto { DuplicateDetectionVersion = 1 };
+            var result = new PatientImportResultDto
+            {
+                DuplicateDetectionVersion = 1,
+                SpreadsheetComparisonNote = "Comparação indisponível: a leitura da planilha de pacientes ficou incompleta."
+            };
             var history = new ImportHistory { FileName = columnMap.SourceFileName, StartedAt = DateTimeOffset.Now.ToString("O"), Status = "Concluída" };
             try
             {
@@ -91,7 +96,9 @@ namespace ACS_View.UseCases.Services
 
             var rowContexts = new List<PatientImportRowContext>();
             var cepCache = new Dictionary<string, House?>();
+            var profileId = currentUser?.CurrentUserId;
             var existingPatients = await patientService.GetAllPatients() ?? [];
+            var comparison = new PatientReconciliationComparison(existingPatients.Select(patient => patient.Id));
             var patientsBySusForUpsert = existingPatients
                 .SelectMany(patient => patient.SusNumbers.Select(sus => new { Sus = sus, Patient = patient }))
                 .GroupBy(item => item.Sus)
@@ -108,6 +115,7 @@ namespace ACS_View.UseCases.Services
                 .ToDictionary(group => group.Key, group => group.Select(item => item.Patient).ToList());
 
 
+            var byName = existingPatients.ToLookup(patient => SearchTextNormalizer.Normalize(patient.Name));
             var byNameBirth = existingPatients.Where(p => HasValidBirthDate(p.BirthDate))
                 .GroupBy(p => (SearchTextNormalizer.Normalize(p.Name), p.BirthDate.Date))
                 .ToDictionary(group => group.Key, group => group.ToList());
@@ -121,17 +129,21 @@ namespace ACS_View.UseCases.Services
                 var row = rows[rowIndex];
                 if (row.All(string.IsNullOrWhiteSpace)) continue;
                 var name = GetCell(row, columns.NameIndex!.Value);
+                var susNumber = GetCell(row, columns.SusIndex);
+                var susNumbers = SusNumberSet.Parse(susNumber);
 
                 if (string.IsNullOrWhiteSpace(name))
                 {
                     result.IgnoredCount++;
                     result.InsufficientIdentityRowCount++;
+                    foreach (var sus in susNumbers)
+                        if (patientsBySusForUpsert.TryGetValue(sus, out var matches))
+                            result.AmbiguousPatientIds.UnionWith(matches.Select(patient => patient.Id));
+
                     result.Errors.Add($"Linha {rowIndex + 1}: nome do paciente vazio; linha não importada.");
                     continue;
                 }
 
-                var susNumber = GetCell(row, columns.SusIndex);
-                var susNumbers = SusNumberSet.Parse(susNumber);
                 var motherName = GetCell(row, columns.MotherIndex).Trim();
                 var fatherName = GetCell(row, columns.FatherIndex).Trim();
                 var observation = GetCell(row, columns.ObservationIndex).Trim();
@@ -162,7 +174,15 @@ namespace ACS_View.UseCases.Services
                 {
                     result.IgnoredCount++;
                     result.AmbiguousPatientIds.UnionWith(candidates.Select(p => p.Id).Where(id => id > 0));
-                    if (susNumbers.Count == 0 && !hasIdentity) result.InsufficientIdentityRowCount++;
+                    if (susNumbers.Count == 0 && !hasIdentity)
+                    {
+                        result.InsufficientIdentityRowCount++;
+                        // A name can exclude a possible match from the absence list without authorizing an update.
+                        result.AmbiguousPatientIds.UnionWith(byName[simpleKey.Item1]
+                            .Where(patient => birthDate is null || !HasValidBirthDate(patient.BirthDate) ||
+                                patient.BirthDate.Date == birthDate.Value.Date)
+                            .Select(patient => patient.Id));
+                    }
                     result.Errors.Add($"Linha {rowIndex + 1}: {name}: identidade insuficiente ou corresponde a vários cadastros ({string.Join(", ", candidates.Select(p => p.Id))}); revisão manual necessária.");
                     continue;
                 }
@@ -418,6 +438,30 @@ namespace ACS_View.UseCases.Services
                         result.Details.Add(entry.DisplayText);
                     }
                 }
+            }
+
+            comparison.IncludePatientFile(result, allowUncertainMatches:
+                result.IdentifiedPatientIds.Count > 0 || result.AmbiguousPatientIds.Count > 0);
+            var presence = comparison.Complete(PatientImportScope.Complete, allFilesProcessed: true,
+                sessionValid: profileId == currentUser?.CurrentUserId, cancelled: false, cancellationToken: cancellationToken);
+            if (presence.MissingPatientIds is { } missingIds)
+            {
+                result.PatientsAbsentFromSpreadsheet = existingPatients
+                    .Where(patient => missingIds.Contains(patient.Id))
+                    .DistinctBy(patient => patient.Id)
+                    .OrderBy(patient => patient.Name, StringComparer.CurrentCultureIgnoreCase)
+                    .ThenBy(patient => patient.Id)
+                    .Select(patient => new PatientAbsentFromSpreadsheetDto(patient.Id, patient.Name))
+                    .ToList();
+                result.SpreadsheetComparisonNote = result.InsufficientIdentityRowCount > 0
+                    ? $"Comparação com ressalvas: {result.InsufficientIdentityRowCount} linhas com identificação incompleta. Confira a lista de pacientes sem correspondência."
+                    : null;
+                if (presence.AmbiguousPatientIds.Count > 0)
+                    result.SpreadsheetComparisonNote = $"{result.SpreadsheetComparisonNote} Cadastros com identificação incerta excluídos da lista: {presence.AmbiguousPatientIds.Count}.".Trim();
+            }
+            else
+            {
+                result.SpreadsheetComparisonNote = presence.Reason;
             }
 
             Report(progress, readPatientIds.Count, readPatientIds.Count, "Concluindo");

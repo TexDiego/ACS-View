@@ -7,10 +7,10 @@ public static class ImportColumnAliases
 {
     private static readonly string[][] Groups =
     [
-        ["Nome", "cadastro nome", "usuario saude nome"],
-        ["SUS", "CNS", "cadastro cns"],
+        ["Nome", "cadastro nome", "usuario saude nome", "cidadao nome", "nome do cidadao", "nome do paciente"],
+        ["SUS", "CNS", "cadastro cns", "cidadao cns"],
         ["Mae", "nome da mae"], ["Pai", "nome do pai"],
-        ["Data de nascimento", "cadastro dn", "data nascimento"],
+        ["Data de nascimento", "cadastro dn", "cidadao dn", "data nascimento"],
         ["Sexo", "cadastro sexo"], ["Observacao", "outra condicao de saude"],
         ["Gestante", "esta gestante"], ["Diabetes"], ["Hipertensão"],
         ["Tuberculose"], ["Hanseníase"], ["Acamado", "esta acamado"],

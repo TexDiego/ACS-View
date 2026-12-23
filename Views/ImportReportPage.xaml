@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:ACS_View.ViewModels"
+             x:Class="ACS_View.Views.ImportReportPage"
+             x:DataType="vm:ImportReportViewModel"
+             Style="{StaticResource PageBackground}"
+             Title="Relatório de importação">
+
+    <Grid Padding="16" RowSpacing="12" RowDefinitions="Auto,Auto,Auto,Auto,*">
+        <Label Text="{Binding Summary}" />
+        <Picker Grid.Row="1"
+                Title="Filtrar por resultado"
+                ItemsSource="{Binding Filters}"
+                SelectedIndex="{Binding SelectedFilterIndex, Mode=TwoWay}" />
+        <SearchBar Grid.Row="2"
+                   Placeholder="Buscar cadastro, linha, campo ou motivo"
+                   Text="{Binding SearchText, Mode=TwoWay}" />
+        <Label Grid.Row="3" Text="{Binding CountText}" />
+        <CollectionView Grid.Row="4"
+                        ItemsSource="{Binding VisibleEntries}"
+                        EmptyView="Nenhum registro para este filtro.">
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                    <Label Margin="0,8" Text="{Binding .}" LineBreakMode="WordWrap" />
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+        </CollectionView>
+    </Grid>
+</ContentPage>

@@ -182,12 +182,21 @@ internal static class UserBackupData
     {
         var json = Text(row, "ReportJson"); if (json == "") return;
         var root = JsonNode.Parse(json, new JsonNodeOptions(), new JsonDocumentOptions { MaxDepth = 24 }) as JsonObject ?? throw new InvalidDataException("Relatório inválido.");
-        string[] allowedRoot = ["Entries", "MergedCount", "Details", "ImportedCount", "UpdatedCount", "IgnoredCount", "Errors", "TotalProcessed"];
+        string[] allowedRoot = ["Entries", "MergedCount", "Details", "ImportedCount", "UpdatedCount", "IgnoredCount", "Errors", "TotalProcessed",
+            "DuplicateDetectionVersion", "DuplicateRowCount", "DuplicatePatientCount", "PatientsAbsentFromSpreadsheet", "SpreadsheetComparisonNote"];
         if (root.Any(p => !allowedRoot.Contains(p.Key))) throw new InvalidDataException("Conteúdo de auditoria não classificado.");
+        // These IDs describe the historical snapshot and are not links to live records.
+        if (root["PatientsAbsentFromSpreadsheet"] is { } absent &&
+            (absent is not JsonArray patients || patients.Any(patient =>
+                patient is not JsonObject item || item.Count != 2 ||
+                item["PatientId"] is not JsonValue id || !id.TryGetValue<int>(out var patientId) || patientId <= 0 ||
+                item["Name"] is not JsonValue name || !name.TryGetValue<string>(out _))))
+            throw new InvalidDataException("Lista histórica de pacientes ausentes inválida.");
+
         if (root["Entries"] is JsonArray entries)
             foreach (var entry in entries.OfType<JsonObject>())
             {
-                string[] allowedEntry = ["EntityType", "RowNumber", "RecordId", "Status", "Reason", "Description", "Changes", "DisplayText"];
+                string[] allowedEntry = ["EntityType", "RowNumber", "RecordId", "DuplicateOfRowNumber", "Status", "Reason", "Description", "Changes", "DisplayText"];
                 if (entry.Any(p => !allowedEntry.Contains(p.Key))) throw new InvalidDataException("Campo de auditoria não classificado.");
                 if (entry["RecordId"] is JsonValue value && value.TryGetValue<long>(out var id) && id > 0)
                 {

@@ -16,14 +16,14 @@ public sealed class PatientReconciliationComparison
     public PatientReconciliationComparison(IEnumerable<int> previousPatientIds)
         => previousIds = previousPatientIds.Where(id => id > 0).ToHashSet();
 
-    public void IncludePatientFile(PatientImportResultDto result)
+    public void IncludePatientFile(PatientImportResultDto result, bool allowUncertainMatches = false)
     {
         patientFiles++;
         found.UnionWith(result.IdentifiedPatientIds);
         ambiguous.UnionWith(result.AmbiguousPatientIds);
         pending.UnionWith(result.PatientIdsWithUpdateFailures);
         incomplete |= !result.PatientRowsReadCompletely || result.DataRowCount == 0;
-        insufficient |= result.InsufficientIdentityRowCount > 0;
+        insufficient |= result.InsufficientIdentityRowCount > 0 && !allowUncertainMatches;
     }
 
     public PatientReconciliationResultDto Complete(PatientImportScope scope, bool allFilesProcessed,

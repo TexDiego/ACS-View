@@ -1,5 +1,7 @@
 namespace ACS_View.Application.DTOs
 {
+    public sealed record PatientAbsentFromSpreadsheetDto(int PatientId, string Name);
+
     public class PatientImportResultDto
     {
         // Transient evidence belongs to the running batch, not the per-file audit JSON.
@@ -18,6 +20,8 @@ namespace ACS_View.Application.DTOs
         public bool PatientRowsReadCompletely { get; set; }
         public List<ImportAuditEntryDto> Entries { get; set; } = [];
         public int? DuplicateDetectionVersion { get; set; }
+        public List<PatientAbsentFromSpreadsheetDto>? PatientsAbsentFromSpreadsheet { get; set; }
+        public string? SpreadsheetComparisonNote { get; set; }
         public int DuplicateRowCount => Entries.Count(e => e.EntityType == "Paciente" && e.DuplicateOfRowNumber.HasValue);
         public int DuplicatePatientCount => Entries.Where(e => e.EntityType == "Paciente" && e.DuplicateOfRowNumber.HasValue && e.RecordId.HasValue).Select(e => e.RecordId).Distinct().Count();
         public int MergedCount { get; set; }

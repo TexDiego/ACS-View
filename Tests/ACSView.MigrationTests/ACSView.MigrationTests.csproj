@@ -70,6 +70,8 @@
     <Compile Include="../../UseCases/Services/FamilyService.cs" />
     <Compile Include="../../UseCases/Services/ImportHistoryService.cs" />
     <Compile Include="../../UseCases/Services/PatientImportService.cs" />
+    <Compile Include="../../UseCases/Services/PatientReconciliationComparison.cs" />
+    <Compile Include="../../Application/DTOs/PatientReconciliationResultDto.cs" />
     <Compile Include="../../UseCases/Services/HouseImportService.cs" />
     <Compile Include="../../UseCases/Services/PatientFamilyLinkResolver.cs" />
     <Compile Include="../../UseCases/Services/ISpreadsheetReader.cs" />

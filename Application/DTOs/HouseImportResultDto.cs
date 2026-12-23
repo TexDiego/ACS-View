@@ -10,5 +10,7 @@ public class HouseImportResultDto
     public int IgnoredCount { get; set; }
     public List<string> Errors { get; set; } = [];
 
+    public string SpreadsheetComparisonNote => "Esta planilha contém dados de endereço. A comparação de pacientes requer uma coluna de nome do paciente.";
+
     public int TotalProcessed => ImportedCount + UpdatedCount + IgnoredCount;
 }

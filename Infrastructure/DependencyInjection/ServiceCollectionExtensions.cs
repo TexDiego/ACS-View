@@ -141,6 +141,7 @@ public static class ServiceCollectionExtensions
         services.AddTransient<IPatientHealthDataService, PatientHealthDataService>();
         services.AddTransient<PersonsInfoViewModel>();
         services.AddTransient<ImportDataViewModel>();
+        services.AddTransient<ImportHistoryViewModel>();
         services.AddTransient<DataCleanupViewModel>();
         services.AddTransient<VetorialControlViewModel>();
         services.AddTransient<VetorialControlOptionsViewModel>();
@@ -180,6 +181,7 @@ public static class ServiceCollectionExtensions
         services.AddTransient<BackupPage>();
         services.AddTransient<VaccinesPage>();
         services.AddTransient<ImportDataPage>();
+        services.AddTransient<ImportHistoryPage>();
         services.AddTransient<DataCleanupPage>();
         services.AddTransient<VetorialControl>();
         services.AddTransient<HousesPage>();

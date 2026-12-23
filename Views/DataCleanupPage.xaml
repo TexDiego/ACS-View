@@ -57,6 +57,18 @@
 
                 <Border Style="{StaticResource CardBorder}">
                     <VerticalStackLayout Spacing="12">
+                        <Label Text="Visitas" Style="{StaticResource SectionTitle}"/>
+                        <Label Text="Remove as visitas deste login, incluindo as externas e importadas."
+                               Style="{StaticResource BodyMuted}"
+                               LineBreakMode="WordWrap"/>
+                        <Button Text="Apagar todas as visitas"
+                                Style="{StaticResource DangerButton}"
+                                Command="{Binding DeleteVisitsCommand}"/>
+                    </VerticalStackLayout>
+                </Border>
+
+                <Border Style="{StaticResource CardBorder}">
+                    <VerticalStackLayout Spacing="12">
                         <Label Text="Notas" Style="{StaticResource SectionTitle}"/>
                         <Label Text="Remove somente as notas deste login."
                                Style="{StaticResource BodyMuted}"

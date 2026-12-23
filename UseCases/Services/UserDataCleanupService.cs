@@ -25,7 +25,9 @@ internal sealed class UserDataCleanupService(
                     break;
                 case UserDataDeletionScope.Patients:
                     DeletePatients(connection, userId);
-        connection.Execute("DELETE FROM ExternalVisit WHERE UserId = ?", userId);
+                    break;
+                case UserDataDeletionScope.Visits:
+                    DeleteVisits(connection, userId);
                     break;
                 case UserDataDeletionScope.Houses:
                     DeleteHouses(connection, userId);
@@ -72,12 +74,18 @@ internal sealed class UserDataCleanupService(
         connection.Execute("DELETE FROM PatientInsulinDependency WHERE UserId = ?", userId);
         connection.Execute("DELETE FROM PatientVaccineDose WHERE UserId = ?", userId);
         connection.Execute("DELETE FROM Vaccines WHERE UserId = ?", userId);
-        connection.Execute("DELETE FROM VisitCareLine WHERE UserId = ?", userId);
-        connection.Execute("DELETE FROM VisitBatch WHERE UserId = ?", userId);
-        connection.Execute("DELETE FROM Visits WHERE UserId = ?", userId);
+        DeleteVisits(connection, userId);
         connection.Execute("DELETE FROM Family WHERE UserId = ?", userId);
         connection.Execute("DELETE FROM FamilyRelationship WHERE UserId = ?", userId);
         connection.Execute("DELETE FROM Patient WHERE UserId = ?", userId);
+    }
+
+    private static void DeleteVisits(SQLiteConnection connection, int userId)
+    {
+        connection.Execute("DELETE FROM VisitCareLine WHERE UserId = ?", userId);
+        connection.Execute("DELETE FROM Visits WHERE UserId = ?", userId);
+        connection.Execute("DELETE FROM VisitBatch WHERE UserId = ?", userId);
+        connection.Execute("DELETE FROM ExternalVisit WHERE UserId = ?", userId);
     }
 
     private static void DeleteHouses(SQLiteConnection connection, int userId)
@@ -109,6 +117,12 @@ internal sealed class UserDataCleanupService(
         if (scope == UserDataDeletionScope.Notes)
         {
             DataChangeTracker.MarkNotesChanged();
+            return;
+        }
+
+        if (scope == UserDataDeletionScope.Visits)
+        {
+            DataChangeTracker.MarkVisitsChanged();
             return;
         }
 
